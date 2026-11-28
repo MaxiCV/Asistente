@@ -2,7 +2,7 @@
 
 <!-- impeccable:product-schema 1 -->
 
-Contexto del producto actualizado el 15 de noviembre de 2026. Este documento describe el MVP completo y distingue sus capacidades actuales de las previstas. Los registros de implementación y el backlog mantienen el estado detallado de cada entrega.
+Contexto del producto revisado el 28 de noviembre de 2026. El [estado del proyecto y plan de entrega](docs/estado-del-proyecto.md) reúne los hitos pendientes, sus criterios de cierre y los hallazgos de la revisión.
 
 ## Platform
 
@@ -45,15 +45,15 @@ Las instrucciones de ejecución y mantenimiento están en [README.md](README.md)
 
 ### Capacidades disponibles y previstas
 
-Estado al 15 de noviembre de 2026. Las comprobaciones de este incremento están registradas en [SCRUM-18](docs/implementation-scrum-18.md).
+Estado al 28 de noviembre de 2026. Las comprobaciones funcionales del chat están registradas en [SCRUM-18](docs/implementation-scrum-18.md).
 
 | Área | Disponible | Previsto para el MVP |
 | --- | --- | --- |
 | Fuentes | OpenAlex y EPO OPS; colección local de 100 publicaciones y seis patentes/solicitudes. | Ampliar cobertura solo mediante selección revisada. |
 | Búsqueda | Semántica local, BM25 e híbrida por RRF; filtros por fecha y tipo, resultados sin documentos duplicados y paginación. BM25 compara términos sin traducción. | Comparación de relevancia de los tres modos en S3. |
-| Lectura y referencias | Ficha con contenido disponible, procedencia, enlaces, clasificación preliminar y copia de referencia. Los registros sin resumen se identifican como solo metadatos. | Preservar estas garantías al incorporar patentes y conversación. |
+| Lectura y referencias | Fichas de publicaciones y patentes con procedencia, enlaces, clasificación preliminar y copia de referencia. Las citas del chat abren la ficha de la generación consultada. Los registros sin resumen se identifican como solo metadatos. | Evaluar qué afirmaciones respalda el contenido citado. |
 | Conversación | Gemini mediante LlamaIndex, fuentes citadas, niveles de evidencia e historial persistente fijado a una generación. | Reformulación de seguimientos y evaluación de respuestas en Sprint 3. |
-| Corpus y recuperación | Snapshots, revisión CSV, construcción por generaciones, publicación, rollback y respaldo/restauración de la generación activa. | Retiro controlado de generaciones, todavía pendiente según el registro del proyecto. |
+| Corpus y recuperación | Snapshots, revisión CSV, publicación, rollback y respaldo del corpus. Restauración ensayada en Sprint 1. Retiro controlado implementado y verificado en la copia local para SCRUM-26. | Integrar el retiro en la versión distribuida y ensayar desde cero la restauración de la colección mixta con búsqueda y chat (SCRUM-27). |
 | Validación | Registros de pruebas funcionales, integración, recuperación, operación offline y recorridos de navegador. | Evaluación de relevancia y respaldo de respuestas, comparación de modos de búsqueda y arnés RAGAS en Sprint 3. |
 
 ### Restricciones que deben preservarse

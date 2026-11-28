@@ -2,6 +2,8 @@
 
 Verificada el 7 de noviembre de 2026. Ejecutar desde `Asistente` en PowerShell.
 
+Este recorrido se ensayó con la colección de 100 publicaciones del Sprint 1. Para preparar el ensayo de 106 documentos del Sprint 2, consultar la [revisión de la configuración de chat y del conteo tras el rollback](estado-del-proyecto.md#hallazgos-que-afectan-a-la-entrega).
+
 ## Preparar y mostrar
 
 ```powershell
@@ -78,4 +80,33 @@ La demo principal sigue en el puerto 5173. No usar `down -v`: elimina los volúm
 - Rollback: `python -m app.cli rollback <generacion_publicada>` valida la generación y cambia ambos alias en una operación. No modifica los documentos históricos.
 - Modelo ausente, corpus inconsistente o dependencia caída: respuesta 503; no se representa como una lista vacía. Una versión retirada solicitada por un lector devuelve 409 y permite reiniciar la búsqueda.
 
-El retiro administrativo de generaciones continúa pendiente en SCRUM-26. No forma parte de este ensayo ni es necesario para recuperar la demo.
+## Retiro de una generación histórica
+
+Usar la CLI desde la raíz del repositorio y con el mismo directorio de datos y servidor Qdrant que la API. Antes del primer mantenimiento, actualizar todas las instancias de la API a esta versión. En Compose se actualiza con `docker compose up -d --build api`. Cada proceso registra su presencia en `data/maintenance/` mientras está en ejecución.
+
+1. Elegir la generación y previsualizar la operación. Revisar en la salida la generación activa, la reservada para rollback y los nombres de las colecciones que se eliminarían.
+
+   ```powershell
+   $generacion = 'id_de_la_generacion_historica'
+   .\.venv\Scripts\python.exe -m app.cli retire $generacion
+   ```
+
+2. Detener todas las instancias que sirven ese corpus, incluidas las iniciadas con Uvicorn fuera de Compose. Mantener Qdrant encendido. El comando comprueba que la versión anterior sigue disponible para rollback y rechaza retirar la activa, la anterior o cualquier colección protegida por un alias.
+
+   ```powershell
+   docker compose stop api
+   .\.venv\Scripts\python.exe -m app.cli retire $generacion --apply
+   ```
+
+3. Si falla tras eliminar una colección, corregir la causa y repetir el mismo comando con la API detenida. El marcador `retired.json` se escribe antes del primer borrado. El reintento elimina solo lo que falta. Una nueva previsualización de esa generación debe mostrar `collections: []`.
+
+4. Reiniciar la API y consultar su disponibilidad cuando termine de cargar el modelo.
+
+   ```powershell
+   docker compose start api
+   Invoke-RestMethod http://localhost:8000/api/v1/ready
+   ```
+
+El retiro elimina de Qdrant las colecciones de documentos y fragmentos de la generación elegida. Conserva los manifiestos, los registros y el historial de conversación. Una consulta a la versión retirada devuelve HTTP 409 (`generation_retired`). El usuario puede iniciar una búsqueda en la versión activa.
+
+Si un cierre forzado deja un marcador `api-*` o `exclusive` en `data/maintenance/`, comprobar que todas las API y los procesos de mantenimiento asociados a esos datos estén detenidos antes de quitar manualmente el marcador abandonado. Conservar `retired.json` para poder reanudar el retiro.

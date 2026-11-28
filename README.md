@@ -1,5 +1,7 @@
 # Asistente de revisión de literatura
 
+[Estado del proyecto y plan de entrega al 28 de noviembre](docs/estado-del-proyecto.md). Incluye el mapa de archivos, los hitos pendientes en Jira y las correcciones para ensayar la restauración del corpus mixto.
+
 **Actualización 15-11-2026:** la colección local activa `s17_20261112_patents`
 contiene 100 publicaciones científicas y seis patentes/solicitudes, incluida la
 de Óscar Rojas/USACH sobre consultas WAND. Búsqueda semántica, léxica e híbrida
@@ -8,7 +10,7 @@ citas verificables e historial local separado en Qdrant.
 [Selección del corpus](docs/patent-corpus-2026-11-12.md) ·
 [Implementación y comprobaciones del chat](docs/implementation-scrum-18.md).
 
-Asistente local para investigar detección de caídas en el hogar mediante ML/DL. La web permite buscar en español e inglés, filtrar por fecha y tipo, leer fichas, copiar referencias y preguntar sobre el contexto recuperado. El historial conserva la generación del primer turno. El respaldo/restauración del corpus está implementado; el retiro controlado de generaciones y la evaluación de relevancia y fidelidad siguen pendientes. Este registro describe el código y no modifica estados en Jira.
+Asistente local para investigar detección de caídas en el hogar mediante ML/DL. La web permite buscar en español e inglés, filtrar por fecha y tipo, leer fichas, copiar referencias y preguntar sobre el contexto recuperado. El historial conserva la generación del primer turno. La CLI permite respaldar y restaurar el corpus y retirar generaciones históricas. La evaluación de relevancia y fidelidad sigue pendiente.
 
 [Revisión documental y comprobaciones del 8 de noviembre](docs/revision-documentacion-2026-11-08.md). Los registros de cada incremento conservan sus cifras y fechas originales.
 
@@ -51,7 +53,7 @@ docker compose up -d --build
 
 La API puede tardar en arrancar por la primera carga del modelo. `/api/v1/health` responde 200 cuando el proceso está disponible. **`/api/v1/ready` responde 503 mientras no exista una generación publicada**, aunque Qdrant y el modelo ya funcionen. En este equipo está publicada `s17_20261112_patents`; un entorno nuevo necesita construir y publicar su colección con los comandos siguientes. El campo `chat` indica configuración local de clave, sin consultar Gemini ni condicionar la disponibilidad del buscador.
 
-Los puertos de Compose se publican solo en localhost. La API monta `data/` en modo de solo lectura; la CLI es el escritor del corpus. La API escribe únicamente el historial en `chat_turns`, sin vectores ni alias. Ejecutar **un solo proceso API**, necesario para serializar turnos y reintentos. El servidor web de Vite es para la demostración local.
+Los puertos de Compose se publican solo en localhost. La CLI escribe el corpus. La API monta `data/` en modo de solo lectura con un subdirectorio escribible, `data/maintenance/`, para coordinar las paradas. En Qdrant escribe el historial en `chat_turns`. Ejecutar **un solo proceso API**, necesario para serializar turnos y reintentos. El servidor web de Vite es para la demostración local.
 
 ## Desarrollo sin reconstruir imágenes
 
@@ -93,7 +95,7 @@ Crear colecciones no publica datos ni cambia los alias. La CLI construye nuevas 
 .\.venv\Scripts\python.exe -m app.cli rollback mi_generacion_anterior
 ```
 
-`build` comprueba snapshot/CSV, fragmenta sin truncar, vectoriza offline y verifica escrituras antes de finalizar el manifiesto. `publish` cambia ambos alias en una operación. Las generaciones publicadas se conservan para paginación, detalle y rollback. No hay borrado automático: retirar versiones o cambiar de modelo requiere mantenimiento con la API detenida. Un bloqueo `data/index-writer.lock` tras un cierre abrupto debe revisarse comprobando que no exista otro escritor antes de retirarlo.
+`build` comprueba snapshot/CSV, fragmenta sin truncar, vectoriza offline y verifica escrituras antes de finalizar el manifiesto. `publish` cambia ambos alias en una operación. Las generaciones publicadas se conservan para paginación, detalle y rollback. Para retirar una versión histórica, previsualizar el cambio con `retire` y aplicar con la API detenida, como se describe en la [guía de mantenimiento](docs/demo-local.md#retiro-de-una-generación-histórica). Un bloqueo `data/index-writer.lock` tras un cierre abrupto debe revisarse comprobando que no exista otro escritor antes de retirarlo.
 
 - [Contratos y propiedad de datos](docs/contracts/README.md).
 - [Arquitectura C4 y decisiones](docs/architecture/README.md).
