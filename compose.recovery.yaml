@@ -18,6 +18,7 @@ services:
       EMBEDDING_DEVICE: cpu
     volumes:
       - ./data/recovery/restored/data:/app/data:ro
+      - ./data/recovery/restored/data/maintenance:/app/data/maintenance:rw
       - ./data/recovery/restored/config:/app/config:ro
     depends_on:
       - qdrant

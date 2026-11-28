@@ -31,6 +31,7 @@ from app.contracts import (
     SearchResponse,
 )
 from app.core.config import Settings, chat_config, embedding_config
+from app.core.maintenance import api_presence
 from app.core.qdrant import qdrant_connection
 from app.embeddings.local import LocalEncoder
 from app.search.service import (
@@ -58,6 +59,12 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        with api_presence(settings.data_dir):
+            async with services(app):
+                yield
+
+    @asynccontextmanager
+    async def services(app: FastAPI):
         app.state.encoder = None
         started = perf_counter()
         try:

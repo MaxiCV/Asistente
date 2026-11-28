@@ -23,6 +23,9 @@ def main() -> int:
         "create-collections", help="Crear pareja candidata sin publicar"
     )
     collections.add_argument("generation")
+    retire = commands.add_parser("retire", help="Previsualizar el retiro de una generación")
+    retire.add_argument("generation")
+    retire.add_argument("--apply", action="store_true", help="Ejecutar con la API detenida")
     review = commands.add_parser("validate-review", help="Validar CSV contra snapshot completo")
     review.add_argument("--csv", type=Path, default=ROOT / "corpus/revision_corpus.csv")
     review.add_argument("--snapshot", type=Path, required=True)
@@ -98,9 +101,16 @@ def main() -> int:
 
             result = check_model(settings, config)
         elif args.command == "create-collections":
-            from app.catalog.generations import create_candidate_collections
+            from app.catalog.generations import collection_names, create_candidate_collections
+            from app.indexing.build import writer_lock
 
-            with qdrant_connection(settings.qdrant_url, timeout=10) as client:
+            collection_names(args.generation)
+            with (
+                writer_lock(settings.data_dir),
+                qdrant_connection(settings.qdrant_url, timeout=10) as client,
+            ):
+                if (settings.data_dir / "generations" / args.generation / "retired.json").exists():
+                    raise ValueError("La generación ya fue retirada")
                 names = create_candidate_collections(client, args.generation, config)
             result = {"candidate_collections": names, "published": False}
         elif args.command == "fetch-patents":
@@ -145,6 +155,13 @@ def main() -> int:
                     LocalEncoder,
                     bm25=Bm25Config() if args.bm25 else None,
                     patent_selection=args.patent_selection,
+                )
+        elif args.command == "retire":
+            from app.indexing.retire import retire_generation
+
+            with qdrant_connection(settings.qdrant_url, timeout=60) as client:
+                result = retire_generation(
+                    client, settings, config, args.generation, apply=args.apply
                 )
         elif args.command in ("publish", "rollback"):
             from app.indexing.publish import publish_generation

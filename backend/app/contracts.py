@@ -358,6 +358,7 @@ class DocumentResponse(Contract):
 
 
 class RunRecord(Contract):
+    previous_generation_id: GenerationId | None = None
     schema_version: Literal[1] = 1
     run_id: GenerationId
     operation: Literal["fetch", "build", "publish", "rollback"]

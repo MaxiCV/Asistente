@@ -3,7 +3,7 @@
 import json
 import os
 import re
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -17,6 +17,7 @@ from app.core.files import atomic_json
 from app.indexing.build import all_points, build_generation
 from app.indexing.chunking import make_passages
 from app.indexing.publish import publish_generation
+from app.indexing.retire import retire_generation
 from app.main import create_app
 from app.search.service import search_documents
 from fastapi.testclient import TestClient
@@ -165,13 +166,15 @@ def indexed(request, tmp_path, monkeypatch):
 
     monkeypatch.setattr("app.main.qdrant_connection", connection)
     try:
-        with TestClient(create_app(settings, Encoder)) as api:
+        with ExitStack() as services:
+            api = services.enter_context(TestClient(create_app(settings, Encoder)))
             yield SimpleNamespace(
                 client=client,
                 settings=settings,
                 generation=generation,
                 build=build,
                 api=api,
+                stop_api=services.close,
                 documents=docs,
             )
     finally:
@@ -189,6 +192,67 @@ def indexed(request, tmp_path, monkeypatch):
                 if underlying.collection_exists(name):
                     underlying.delete_collection(name)
         underlying.close()
+
+
+def test_retire_generation_offline_with_interrupted_delete(indexed, monkeypatch):
+    client, settings, config = indexed.client, indexed.settings, embedding_config()
+    old, previous, active = indexed.generation, indexed.build(), indexed.build()
+    publish_generation(client, settings, config, previous)
+    publish_generation(client, settings, config, active)
+    for protected, reason in ((active, "activa"), (previous, "rollback")):
+        with pytest.raises(ValueError, match=reason):
+            retire_generation(client, settings, config, protected, apply=True)
+    preview = retire_generation(client, settings, config, old)
+    assert preview["collections"] == [f"documents_{old}", f"passages_{old}"]
+    # Reproduce el formato del Sprint 1, anterior al campo previous_generation_id.
+    for path in (settings.data_dir / "runs").glob("publish_*.json"):
+        record = json.loads(path.read_bytes())
+        record.pop("previous_generation_id", None)
+        atomic_json(path, record)
+    assert retire_generation(client, settings, config, old)["rollback"] == previous
+    client.update_collection_aliases(
+        [
+            models.CreateAliasOperation(
+                create_alias=models.CreateAlias(
+                    alias_name="archive", collection_name=f"passages_{old}"
+                )
+            )
+        ]
+    )
+    with pytest.raises(ValueError, match="alias"):
+        retire_generation(client, settings, config, old, apply=True)
+    client.update_collection_aliases(
+        [models.DeleteAliasOperation(delete_alias=models.DeleteAlias(alias_name="archive"))]
+    )
+    with pytest.raises(ValueError, match="Detener"):
+        retire_generation(client, settings, config, old, apply=True)
+    indexed.stop_api()
+    delete = client.delete_collection
+
+    def interrupt(collection_name):
+        if collection_name == f"passages_{old}":
+            with pytest.raises(ValueError, match="Retiro en curso"):
+                with TestClient(create_app(settings, Encoder)):
+                    pytest.fail("La API aceptó arrancar durante el retiro")
+            raise TimeoutError
+        return delete(collection_name=collection_name)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(client, "delete_collection", interrupt)
+        with pytest.raises(TimeoutError):
+            retire_generation(client, settings, config, old, apply=True)
+    assert retire_generation(client, settings, config, old, apply=True)["collections"] == [
+        f"passages_{old}"
+    ]
+    assert retire_generation(client, settings, config, old, apply=True)["collections"] == []
+    with TestClient(create_app(settings, Encoder)) as api:
+        assert api.get("/api/v1/ready").json()["index_generation"] == active
+        r = api.get("/api/v1/documents", params={"q": "caídas", "index_generation": old})
+        assert r.status_code == 409
+    assert (
+        publish_generation(client, settings, config, previous, rollback=True)["published"]
+        == previous
+    )
 
 
 def test_chunks_preserve_long_unicode_text_and_stable_ids():

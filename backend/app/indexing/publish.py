@@ -35,6 +35,7 @@ def publish_generation(client, settings, embedding, generation, *, rollback=Fals
             if "documents" in aliases or "passages" in aliases:
                 previous = pin_active_generation(client, settings.data_dir, embedding)
                 record_publication(settings.data_dir, embedding, previous.generation_id)
+                run.previous_generation_id = previous.generation_id
             operations = [
                 models.DeleteAliasOperation(delete_alias=models.DeleteAlias(alias_name=a))
                 for a in ("documents", "passages")

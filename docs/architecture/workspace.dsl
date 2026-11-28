@@ -42,7 +42,7 @@ workspace "Plataforma de búsqueda y consulta para I+D" "Sprint 1 semántica; Sp
                 embeddingsCarga = component "Embeddings de corpus" "Modelo, revisión y preparación compatibles con consulta. Control explícito de tokens." "Sentence Transformers, multilingual-e5-small" {
                     tags "ModeloLocal"
                 }
-                publicacion = component "Publicación y rollback" "Verifica candidata, cambia alias juntos y registra recibo. Resuelve timeout leyendo alias. Retiro controlado pendiente en SCRUM-26." "Python, qdrant-client"
+                publicacion = component "Publicación, rollback y retiro" "Verifica la candidata, cambia ambos alias y registra el recibo. Retira generaciones con la API detenida y protege la activa y la anterior." "Python, qdrant-client"
             }
             datos = container "Qdrant" "Única BD. documents_g y passages_g; alias documents/passages. chat_turns separado, sin vectores ni alias." "Qdrant local persistente" {
                 tags "BaseDatos"

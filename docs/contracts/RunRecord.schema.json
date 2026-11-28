@@ -1,6 +1,19 @@
 {
   "additionalProperties": false,
   "properties": {
+    "previous_generation_id": {
+      "anyOf": [
+        {
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Previous Generation Id"
+    },
     "schema_version": {
       "const": 1,
       "default": 1,

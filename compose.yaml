@@ -23,6 +23,7 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./data:/app/data:ro
+      - ./data/maintenance:/app/data/maintenance:rw
     depends_on:
       - qdrant
     healthcheck:

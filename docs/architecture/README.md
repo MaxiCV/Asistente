@@ -48,9 +48,9 @@ La cobertura rechaza recibos presentes incompatibles con 503 `corpus_unavailable
 3. Verifica conteos, vínculos, vectores, índices y contenido; finaliza el manifiesto inmutable.
 4. `publish` cambia ambos alias en una sola operación. Ante timeout consulta los alias antes de decidir si repetir. Una pareja mezclada bloquea la resolución del corpus activo.
 5. Cada petición fija nombres físicos; la navegación conserva `index_generation`. Una generación retirada devuelve 409.
-6. Cambios de modelo y limpieza con API detenida. Conservar activa y anterior; `rollback` restaura los dos alias y exige compatibilidad con la configuración del modelo cargado. El comando de retiro controlado sigue pendiente en SCRUM-26.
+6. Cambios de modelo y limpieza con API detenida. `retire` protege la activa y la anterior, y `rollback` restaura ambos alias tras comprobar la compatibilidad del modelo. Véase la [guía de mantenimiento](../demo-local.md#retiro-de-una-generación-histórica).
 
-`published.json` registra una publicación confirmada y el hash del manifiesto: una candidata con manifiesto no basta para autorizar navegación histórica. Los alias siguen siendo la única autoridad del índice activo. La resolución histórica exige recibo válido, manifiesto compatible y ambas colecciones presentes. La API solo lee el corpus; su única escritura es el historial separado. Publicación, reconstrucción y respaldo de corpus no incluyen `chat_turns`.
+`published.json` registra una publicación confirmada y el hash del manifiesto. Los alias siguen siendo la única autoridad del índice activo. La resolución histórica exige recibo válido, manifiesto compatible y ambas colecciones presentes. Una generación marcada como retirada devuelve HTTP 409. La API lee el corpus, guarda el historial por separado y registra su presencia en `data/maintenance/`. Publicación, reconstrucción y respaldo de corpus no incluyen `chat_turns`.
 
 ## Siguientes sprints
 

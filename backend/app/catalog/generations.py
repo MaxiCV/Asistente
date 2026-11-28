@@ -89,6 +89,8 @@ def read_generation(
     La resolución activa usa solo alias y manifiesto, incluso si falta el recibo.
     """
     path = _manifest_path(data_dir, generation)
+    if path.with_name("retired.json").exists():
+        raise _PublicationUnavailable("Generación retirada")
     receipt = _read_receipt(path, generation, required=require_publication)
     return GenerationRecord(_read_manifest(path, generation, embedding), receipt)
 
