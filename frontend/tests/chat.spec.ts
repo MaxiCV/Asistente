@@ -44,6 +44,7 @@ test("envía POST, abre citas, recupera el hilo y empieza otro", async ({ page }
     conversation_id: conversationId, index_generation: generation, turns, next_cursor: null,
   } }));
   await page.goto("/");
+  await expect(page.getByRole("button", { name: "Conversación", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Conversación", exact: true }).click();
   await page.getByLabel("Tu pregunta", { exact: true }).fill("¿Qué sensores se estudian?");
   await page.getByRole("button", { name: "Enviar pregunta" }).click();
@@ -104,7 +105,7 @@ test("una respuesta tardía no repuebla una conversación abandonada", async ({ 
   await arriving;
   await page.getByRole("button", { name: "Nueva conversación", exact: true }).click();
   release();
-  await expect(page.getByRole("heading", { name: "Una pregunta, con evidencia a mano" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Una pregunta abre la investigación." })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Respuesta 1" })).toHaveCount(0);
 });
 
@@ -116,8 +117,17 @@ test("filtro documental limpiable y vacío léxico explicado", async ({ page }) 
       matched_document_count: 0, index_generation: generation, page: 1, page_size: 10, has_more: false, results: [] } });
   });
   await page.goto("/");
+  await page.getByRole("button", { name: "Buscar documentos", exact: true }).click();
   await page.locator("details.filters").evaluate(el => { (el as HTMLDetailsElement).open = true; });
   await page.getByRole("combobox", { name: "Documentos", exact: true }).selectOption("patent");
+  const fieldsFit = await page.locator(".filter-fields").evaluate(el => {
+    const bounds = el.getBoundingClientRect();
+    return Array.from(el.querySelectorAll("input, select")).every(field => {
+      const box = field.getBoundingClientRect();
+      return box.left >= bounds.left && box.right <= bounds.right + 1;
+    });
+  });
+  expect(fieldsFit).toBe(true);
   await expect(page.getByRole("button", { name: "Limpiar filtros", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Limpiar filtros", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "Documentos", exact: true })).toHaveValue("all");
@@ -136,6 +146,7 @@ test("la recuperación de modo incompatible cambia a semántico", async ({ page 
     else await route.fulfill({ json: { mode, filtered_document_count: 3, matched_document_count: 0, index_generation: generation, page: 1, page_size: 10, has_more: false, results: [] } });
   });
   await page.goto("/");
+  await page.getByRole("button", { name: "Buscar documentos", exact: true }).click();
   await page.locator("details.filters").evaluate(el => { (el as HTMLDetailsElement).open = true; });
   await page.getByRole("combobox", { name: "Modo de búsqueda", exact: true }).selectOption("hybrid");
   await page.locator("#query").fill("fall");

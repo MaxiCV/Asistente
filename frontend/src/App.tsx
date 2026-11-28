@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Chat from "./Chat";
+import Icon from "./Icon";
 import {
   Alert,
   Button,
@@ -62,43 +63,6 @@ type FilterKey = (typeof filterKeys)[number];
 const filterActive = (value: Criteria | null, key: FilterKey) =>
   !!value && (key === "document_type" ? value[key] !== "all" : !!value[key]);
 
-function Icon({ name }: { name: "search" | "arrow" | "close" | "book" }) {
-  const paths = {
-    search: (
-      <>
-        <circle cx="10.5" cy="10.5" r="6.5" />
-        <path d="m16 16 4 4" />
-      </>
-    ),
-    arrow: (
-      <>
-        <path d="M7 17 17 7M7 7h10v10" />
-      </>
-    ),
-    close: <path d="m6 6 12 12M18 6 6 18" />,
-    book: (
-      <>
-        <path d="M12 5v15M12 5C8 2 4 3 2 4v15c3-1 6-1 10 1 4-2 7-2 10-1V4c-2-1-6-2-10 1Z" />
-      </>
-    ),
-  };
-  return (
-    <svg
-      className="icon"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {paths[name]}
-    </svg>
-  );
-}
-
 function Failure({ error, retry }: { error: Error; retry: () => void }) {
   return (
     <Alert
@@ -127,6 +91,7 @@ function Detail({
 }) {
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down("sm"));
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [copied, setCopied] = useState(false);
   const [copying, setCopying] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
@@ -169,6 +134,7 @@ function Detail({
         open={!!selected}
         onClose={close}
         fullScreen={mobile}
+        transitionDuration={reducedMotion ? 0 : { enter: 180, exit: 120 }}
         fullWidth
         maxWidth="md"
         aria-labelledby="document-title"
@@ -308,7 +274,7 @@ function Detail({
 }
 
 export default function App() {
-  const [view, setView] = useState<"search" | "chat">("search");
+  const [view, setView] = useState<"search" | "chat">("chat");
   const compact = useMediaQuery("(max-width:700px)");
   const [draft, setDraft] = useState<Criteria>(initial);
   const [criteria, setCriteria] = useState<SearchRequest | null>(null);
@@ -394,23 +360,26 @@ export default function App() {
     : 0;
   return (
     <div className="shell">
-      <a className="skip-link" href="#query">
-        Ir a la búsqueda
+      <a className="skip-link" href={view === "chat" ? "#chat-question" : "#query"}>
+        {view === "chat" ? "Ir a tu pregunta" : "Ir a la búsqueda"}
       </a>
-      <header className="header">
+      <aside className="app-rail" aria-label="Nexo">
         <a className="brand" href="/" aria-label="Nexo, inicio">
-          <img className="brand-mark" src="/nexo.svg" alt="" width="48" height="48" />
-          <span>
-            Nexo
-            <span className="brand-caption">Biblioteca de investigación</span>
-          </span>
+          <img className="brand-mark" src="/nexo.svg" alt="" width="36" height="36" />
+          <span>Nexo</span>
         </a>
-      </header>
-      <main>
+        <p className="brand-caption">Biblioteca de investigación</p>
         <nav className="view-switch" aria-label="Vistas de la colección">
-          <Button variant={view === "search" ? "contained" : "text"} aria-pressed={view === "search"} onClick={() => setView("search")}>Buscar documentos</Button>
-          <Button variant={view === "chat" ? "contained" : "text"} aria-pressed={view === "chat"} onClick={() => setView("chat")}>Conversación</Button>
+          <Button startIcon={<Icon name="chat" />} aria-pressed={view === "chat"} onClick={() => setView("chat")}>Conversación</Button>
+          <Button startIcon={<Icon name="search" />} aria-pressed={view === "search"} onClick={() => setView("search")}>Buscar documentos</Button>
         </nav>
+        <div className="rail-context">
+          <strong>Tu colección de consulta</strong>
+          <p>Publicaciones científicas<br />Patentes y solicitudes</p>
+        </div>
+      </aside>
+      <div className="main-column">
+      <main>
         {(corpus.isError || ready.isError) && (
           <div className="notice">
             <Failure
@@ -451,6 +420,7 @@ export default function App() {
           </div>
         )}
         <div hidden={view !== "search"}>
+        <div className="view-toolbar">Buscar en la colección</div>
         <form
           aria-label="Búsqueda de publicaciones"
           onSubmit={(event) => {
@@ -901,9 +871,10 @@ export default function App() {
         </div>
       </main>
       <footer>
-        Nexo · Detección de caídas en el hogar
-        <span>Machine learning y deep learning · Colección local</span>
+        <span>Nexo · Biblioteca de investigación</span>
+        <span>Consulta en español o inglés</span>
       </footer>
+      </div>
       <Detail
         key={selected?.id ?? "closed"}
         selected={selected}

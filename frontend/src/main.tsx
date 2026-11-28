@@ -7,16 +7,16 @@ import "./style.css";
 
 const theme = createTheme({
   palette: {
-    primary: { main: "#235FD6" },
-    background: { default: "#EDF2F7", paper: "#FFFFFF" },
-    text: { primary: "#132B4F", secondary: "#56667A" },
-    divider: "#CCD7E5",
+    primary: { main: "#285C49" },
+    background: { default: "#E9EFEB", paper: "#FFFFFF" },
+    text: { primary: "#263A33", secondary: "#52665A" },
+    divider: "#CBD8D0",
   },
   typography: {
-    fontFamily: 'Aptos, "Segoe UI", system-ui, sans-serif',
+    fontFamily: '"Segoe UI", Arial, sans-serif',
     button: { textTransform: "none", fontWeight: 600 },
   },
-  shape: { borderRadius: 8 },
+  shape: { borderRadius: 6 },
   components: {
     MuiButton: {
       defaultProps: { disableElevation: true },

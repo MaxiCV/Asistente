@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button } from "@mui/material";
+import Icon from "./Icon";
+import { Alert, Button, Skeleton } from "@mui/material";
 import { ApiError, request, typeLabel } from "./api";
 import type { ChatRequest, ChatResponse, ChatTurn, ConversationResponse, Corpus, Criteria } from "./api";
 
@@ -71,7 +72,7 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
   }
   useEffect(() => {
     if (active) {
-      input.current?.focus();
+      input.current?.focus({ preventScroll: true });
       if (!currentSession.current.conversation_id && !currentSession.current.pending) setFilters(initialCriteria);
     }
   }, [active]);
@@ -182,31 +183,39 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
     });
   }
   return <section className="chat-view" aria-labelledby="chat-title">
-    <div className="chat-heading">
-      <div><p className="eyebrow">Consulta con fuentes</p><h1 id="chat-title">Conversa con la colección</h1></div>
-      <Button variant="outlined" onClick={fresh}>Nueva conversación</Button>
+    <div className="view-toolbar">
+      <span>Conversación con fuentes</span>
+      <Button variant="outlined" startIcon={<Icon name="plus" />} onClick={fresh}>Nueva conversación</Button>
     </div>
-    <p className="muted">Respuestas en español a partir de los fragmentos recuperados. Cada referencia abre la ficha de su fuente.</p>
+    <div className="chat-reading">
+    <div className="chat-heading">
+      <h1 id="chat-title">{turns.length ? "Conversa con la colección" : "Una pregunta abre la investigación."}</h1>
+    </div>
     {storageError && <Alert severity="info">El navegador no permite guardar la sesión. El historial permanece en el servidor, pero esta pestaña no podrá recuperarlo al recargar.</Alert>}
     {loadError && <Alert severity="error" action={<Button onClick={() => setReload(n => n + 1)}>Reintentar</Button>}>{message(loadError)} Usa «Nueva conversación» si ya no existe.</Alert>}
-    {loading && <p role="status">Recuperando conversación…</p>}
+    {loading && <div role="status" className="chat-loading"><span>Recuperando conversación…</span><Skeleton height={32} /><Skeleton height={32} width="75%" /></div>}
     {session.index_generation && <p className="chat-generation">Versión de la colección: <code>{session.index_generation}</code></p>}
     <div className="chat-thread" aria-live="polite" aria-relevant="additions" aria-busy={busy}>
       {!turns.length && !loading && <div className="chat-empty">
-        <h2>Una pregunta, con evidencia a mano</h2>
-        <p>Compara enfoques, explora sensores o revisa qué información está disponible en los resúmenes.</p>
-        <button className="chat-example" onClick={() => { setQuestion("¿Qué sensores se utilizan para detectar caídas en el hogar?"); input.current?.focus(); }}>¿Qué sensores se utilizan para detectar caídas en el hogar?</button>
+        <button className="chat-example" disabled={busy || !!session.pending}
+          onClick={() => { setQuestion("¿Qué sensores se utilizan para detectar caídas en el hogar?"); input.current?.focus(); }}>
+          <span>Prueba: ¿Qué sensores se utilizan para detectar caídas en el hogar?</span><Icon name="send" />
+        </button>
       </div>}
       {turns.map((turn, index) => <article className="chat-turn" key={turn.response.turn_id}>
-        <div className="chat-question"><span className="eyebrow">Tu pregunta</span><p>{turn.request.question}</p></div>
+        <div className="chat-question"><span className="sr-only">Tu pregunta</span><p>{turn.request.question}</p></div>
         <div className="chat-answer">
-          <h2 tabIndex={-1} ref={index === turns.length - 1 ? heading : undefined} className="chat-answer-heading">Respuesta {turn.response.turn_index}</h2>
-          <span className={`evidence-badge evidence-${turn.response.evidence_level}`}>{levels[turn.response.evidence_level]}</span>
+          <div className="answer-byline">
+            <img src="/nexo.svg" width="28" height="28" alt="" />
+            <span className="answer-author">Nexo</span>
+            <h2 tabIndex={-1} ref={index === turns.length - 1 ? heading : undefined} className="chat-answer-heading">Respuesta {turn.response.turn_index}</h2>
+          </div>
           <p className="answer-text">{answer(turn)}</p>
+          <span className={`evidence-badge evidence-${turn.response.evidence_level}`}>{levels[turn.response.evidence_level]}</span>
           {turn.response.citations.length > 0 && <ol className="chat-sources" aria-label="Fuentes de la respuesta">
             {turn.response.citations.map(c => <li key={c.marker} value={c.marker}><button onClick={() => openCitation({ id: c.document_id, generation: turn.response.index_generation })}>{c.title}</button><span>{c.document_type === "patent" ? `Solicitud · ${c.publication_id ?? "EPO OPS"}` : "Publicación científica"} · {c.content_level === "abstract" ? "Resumen disponible" : "Solo título y metadatos"}</span></li>)}
           </ol>}
-          <p className="muted small">Recuperación {turn.response.mode === "semantic" ? "semántica" : turn.response.mode === "lexical" ? "léxica" : "híbrida"} · {turn.request.document_type === "all" ? "Todos los documentos" : turn.request.document_type === "patent" ? "Patentes y solicitudes" : "Publicaciones"}{turn.request.publication_type ? ` · ${typeLabel(turn.request.publication_type)}` : ""}{turn.request.date_from ? ` · Desde ${turn.request.date_from}` : ""}{turn.request.date_to ? ` · Hasta ${turn.request.date_to}` : ""}</p>
+          <p className="retrieval-note"><span className="retrieval-mode">Recuperación {turn.response.mode === "semantic" ? "semántica" : turn.response.mode === "lexical" ? "léxica" : "híbrida"}</span> · {turn.request.document_type === "all" ? "Todos los documentos" : turn.request.document_type === "patent" ? "Patentes y solicitudes" : "Publicaciones"}{turn.request.publication_type ? ` · ${typeLabel(turn.request.publication_type)}` : ""}{turn.request.date_from ? ` · Desde ${turn.request.date_from}` : ""}{turn.request.date_to ? ` · Hasta ${turn.request.date_to}` : ""}</p>
         </div>
       </article>)}
     </div>
@@ -217,7 +226,13 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
       {terminal ? <Button onClick={fresh}>Nueva conversación</Button> : editable ? <Button onClick={() => editPending(error instanceof ApiError && error.code === "search_mode_unavailable")}>{error instanceof ApiError && error.code === "search_mode_unavailable" ? "Usar modo semántico" : "Editar pregunta"}</Button> : <Button onClick={() => void send(session.pending!)}>Reintentar el mismo envío</Button>}
     </Alert>}
     <form className="chat-compose" aria-label="Pregunta al asistente" onSubmit={event => { event.preventDefault(); submit(); }}>
-      <details className="chat-filters"><summary>Modo y filtros de la próxima pregunta</summary>
+      {invalidDates && <p role="alert" className="field-error">La fecha inicial debe ser anterior o igual a la final.</p>}
+      <label htmlFor="chat-question">Tu pregunta</label>
+      <textarea id="chat-question" ref={input} value={question} maxLength={1000} rows={3}
+        disabled={busy || loading || !!session.pending} required placeholder="¿Qué te gustaría investigar?"
+        aria-describedby={!turns.length && !busy ? "chat-help" : undefined} onChange={e => setQuestion(e.target.value)} />
+      <div className="chat-compose-controls">
+      <details className="chat-filters"><summary><Icon name="filters" />Modo y filtros<span className="sr-only"> de la próxima pregunta</span></summary>
         <fieldset disabled={busy || loading || !!session.pending || !!loadError || cursor !== null}><legend className="sr-only">Recuperación</legend>
           <label>Modo<select value={filters.mode} onChange={e => setFilters({ ...filters, mode: e.target.value as Criteria["mode"] })}>
             <option value="semantic">Semántica</option><option value="lexical" disabled={!bm25}>Léxica (BM25)</option><option value="hybrid" disabled={!bm25}>Híbrida</option>
@@ -230,14 +245,13 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
           <label>Hasta<input type="date" value={filters.date_to} onChange={e => setFilters({ ...filters, date_to: e.target.value })} /></label>
         </fieldset>
       </details>
-      {invalidDates && <p role="alert" className="field-error">La fecha inicial debe ser anterior o igual a la final.</p>}
-      <label htmlFor="chat-question">Tu pregunta</label>
-      <textarea id="chat-question" ref={input} value={question} maxLength={1000} rows={3}
-        disabled={busy || loading || !!session.pending} required placeholder="Escribe una pregunta sobre la colección…"
-        aria-describedby="chat-help" onChange={e => setQuestion(e.target.value)} />
-      <div className="chat-send-row"><span className="muted small">{question.length}/1000</span><Button type="submit" variant="contained" disabled={!canSend || !question.trim()}>{busy ? "Preparando respuesta…" : "Enviar pregunta"}</Button></div>
-      <p id="chat-help" className="muted small">Cada pregunta recupera fuentes de nuevo. En un seguimiento, menciona el tema o documento para encontrar contexto útil.</p>
-      <p className="chat-privacy">Al enviar, Gemini recibe tu pregunta, fragmentos de la colección y hasta cuatro turnos recientes. El historial se guarda localmente. «Nueva conversación» inicia otro hilo y conserva los anteriores.</p>
+        <div className="chat-send-row"><span className="muted small">{question.length}/1000</span><Button type="submit" variant="contained" endIcon={<Icon name="send" />} disabled={!canSend || !question.trim()}>{busy ? "Preparando respuesta…" : "Enviar pregunta"}</Button></div>
+      </div>
     </form>
+    {!turns.length && !busy && <div className="chat-scope" id="chat-help">
+      <div><h2><span className="reference-mark">[1]</span> Referencias que puedes revisar</h2><p>Las citas abren la ficha del documento original, con su contenido disponible y procedencia.</p></div>
+      <div><h2>El alcance de cada respuesta</h2><p>Trabajamos con la colección local. Se distingue entre resúmenes, metadatos y evidencia insuficiente.</p></div>
+    </div>}
+    </div>
   </section>;
 }
