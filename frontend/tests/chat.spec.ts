@@ -88,6 +88,51 @@ test("reintenta un envío fallido con el mismo ID y sin duplicar turnos", async 
   expect(bodies).toHaveLength(3); expect(bodies[0]).toEqual(bodies[1]); expect(bodies[0]).toEqual(bodies[2]);
 });
 
+test("envía y reintenta sin crypto.randomUUID, como en HTTP público", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window.crypto, "randomUUID", { value: undefined });
+  });
+  await setup(page);
+  const bodies: any[] = [];
+  await page.route("**/api/v1/chat", async route => {
+    const body = route.request().postDataJSON();
+    bodies.push(body);
+    if (bodies.length === 1) await route.abort("failed");
+    else await route.fulfill({ json: response(body) });
+  });
+  await page.goto("/");
+  await page.getByLabel("Tu pregunta", { exact: true }).fill("¿Qué sensores se usan?");
+  await page.getByRole("button", { name: "Enviar pregunta" }).click();
+  await page.getByRole("button", { name: "Reintentar el mismo envío" }).click();
+  await expect(page.getByRole("heading", { name: "Respuesta 1", exact: true })).toBeVisible();
+  expect(bodies).toHaveLength(2);
+  expect(bodies[0].request_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  expect(bodies[1]).toEqual(bodies[0]);
+});
+
+test("inicia en modo semántico cuando el corpus no tiene BM25", async ({ page }) => {
+  await setup(page, false);
+  const bodies: any[] = [];
+  await page.route("**/api/v1/chat", async route => {
+    const body = route.request().postDataJSON();
+    bodies.push(body);
+    await route.fulfill({ json: response(body, bodies.length) });
+  });
+  await page.goto("/");
+  await page.getByText("Modo y filtros de la próxima pregunta", { exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Modo", exact: true })).toHaveValue("semantic");
+  await page.getByLabel("Tu pregunta", { exact: true }).fill("¿Qué sensores se usan?");
+  await page.getByRole("button", { name: "Enviar pregunta" }).click();
+  await expect(page.getByRole("heading", { name: "Respuesta 1", exact: true })).toBeVisible();
+  expect(bodies[0].mode).toBe("semantic");
+  await expect(page.getByRole("combobox", { name: "Modo", exact: true })).toHaveValue("semantic");
+  await page.getByLabel("Tu pregunta", { exact: true }).fill("¿Qué limitaciones tienen esos sensores?");
+  await page.getByRole("button", { name: "Enviar pregunta" }).click();
+  await expect(page.getByRole("heading", { name: "Respuesta 2", exact: true })).toBeVisible();
+  expect(bodies[1].mode).toBe("semantic");
+  expect(bodies[1].conversation_id).toBe(conversationId);
+});
+
 test("una respuesta tardía no repuebla una conversación abandonada", async ({ page }) => {
   await setup(page);
   let started!: () => void;

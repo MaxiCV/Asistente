@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
 import { Alert, Button, Skeleton } from "@mui/material";
-import { ApiError, request, typeLabel } from "./api";
+import { ApiError, newRequestId, request, typeLabel } from "./api";
 import type { ChatRequest, ChatResponse, ChatTurn, ConversationResponse, Corpus, Criteria } from "./api";
 
 const SESSION_KEY = "nexo.conversation.v1";
@@ -145,6 +145,7 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
       focusAnswer.current = true;
       setTurns(current => [...current.filter(t => t.response.turn_id !== result.turn_id), { request: body, response: result }]
         .sort((a, b) => a.response.turn_index - b.response.turn_index));
+      setFilters(current => ({ ...current, mode: result.mode }));
       persist({ conversation_id: result.conversation_id, index_generation: result.index_generation });
       setQuestion("");
     } catch (err) {
@@ -155,9 +156,9 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
   }
   function submit() {
     if (!question.trim() || busy || loading || session.pending || invalidDates) return;
-    void send({ request_id: crypto.randomUUID(), question: question.trim(),
+    void send({ request_id: newRequestId(), question: question.trim(),
       conversation_id: session.conversation_id, index_generation: session.index_generation,
-      mode: filters.mode, document_type: filters.document_type,
+      mode, document_type: filters.document_type,
       date_from: filters.date_from || undefined, date_to: filters.date_to || undefined,
       publication_type: filters.publication_type || undefined });
   }
@@ -171,6 +172,9 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
   const editable = error instanceof ApiError && ([409, 422].includes(error.status)) && !terminal;
   const canSend = !busy && !loading && !loadError && !session.pending && !invalidDates && cursor === null;
   const bm25 = !!corpus?.manifest?.bm25 || (!!session.conversation_id && filters.mode !== "semantic");
+  // Existing conversations keep their pinned generation; new ones use the active corpus.
+  const mode = !session.conversation_id && corpus && !corpus.manifest?.bm25
+    ? "semantic" : filters.mode;
   function answer(turn: ChatTurn) {
     const text = turn.response.answer.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g,
       (_, group: string) => group.split(",").map(n => `[${Number(n)}]`).join(""));
@@ -234,7 +238,7 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
       <div className="chat-compose-controls">
       <details className="chat-filters"><summary><Icon name="filters" />Modo y filtros<span className="sr-only"> de la próxima pregunta</span></summary>
         <fieldset disabled={busy || loading || !!session.pending || !!loadError || cursor !== null}><legend className="sr-only">Recuperación</legend>
-          <label>Modo<select value={filters.mode} onChange={e => setFilters({ ...filters, mode: e.target.value as Criteria["mode"] })}>
+          <label>Modo<select value={mode} onChange={e => setFilters({ ...filters, mode: e.target.value as Criteria["mode"] })}>
             <option value="semantic">Semántica</option><option value="lexical" disabled={!bm25}>Léxica (BM25)</option><option value="hybrid" disabled={!bm25}>Híbrida</option>
           </select></label>
           <label>Documentos<select value={filters.document_type} onChange={e => setFilters({ ...filters, document_type: e.target.value as Criteria["document_type"], publication_type: "" })}>
