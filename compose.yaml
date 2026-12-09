@@ -20,6 +20,10 @@ services:
       TRANSFORMERS_OFFLINE: "1"
       EMBEDDING_DEVICE: cpu
       GEMINI_API_KEY: ${GEMINI_API_KEY:-${GOOGLE_API_KEY:-}}
+      # Ollama nativo del equipo, que conserva su GPU. Con el perfil "ollama": http://ollama:11434.
+      OLLAMA_BASE_URL: ${DOCKER_OLLAMA_URL:-http://host.docker.internal:11434}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -44,6 +48,14 @@ services:
     depends_on:
       api:
         condition: service_healthy
+  ollama:
+    # Opcional y sin GPU: para equipos sin Ollama instalado. Sin puertos publicados.
+    image: ollama/ollama:0.32.9
+    profiles: ["ollama"]
+    volumes:
+      - ollama_models:/root/.ollama
+    restart: unless-stopped
 volumes:
   qdrant_storage:
   qdrant_snapshots:
+  ollama_models:

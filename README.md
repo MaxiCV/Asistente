@@ -20,10 +20,11 @@ Asistente local para investigar detección de caídas en el hogar mediante ML/DL
 - Python 3.12 (versión usada: 3.12.14) para la CLI.
 - Node 24.21.0 para desarrollo fuera de Docker.
 - Clave de OpenAlex en `.env`, solo para comprobación y captura.
-- Credenciales EPO OPS solo para nuevas capturas de patentes; `GEMINI_API_KEY` para generar respuestas de chat.
+- Credenciales EPO OPS solo para nuevas capturas de patentes; `GEMINI_API_KEY` para generar respuestas de chat con Gemini.
+- Opcional: [Ollama](https://ollama.com) 0.32.9 con `qwen2.5:7b` (4,7 GB) para el modelo local del chat.
 - Espacio para imágenes, entorno virtual y pesos de E5-small.
 
-Versiones directas fijadas en `pyproject.toml` y `frontend/package.json`; versiones transitivas y hashes en `uv.lock` y `frontend/package-lock.json`. Qdrant 1.20.0. PyTorch se instala desde su índice CPU. LlamaIndex adapta el recuperador existente y Gemini genera respuestas; buscar y consultar historial no requieren un proveedor generativo. RAGAS queda para Sprint 3.
+Versiones directas fijadas en `pyproject.toml` y `frontend/package.json`; versiones transitivas y hashes en `uv.lock` y `frontend/package-lock.json`. Qdrant 1.20.0. PyTorch se instala desde su índice CPU. LlamaIndex adapta el recuperador existente; Gemini o un modelo local en Ollama generan las respuestas. Buscar y consultar historial no requieren un proveedor generativo. RAGAS queda para Sprint 3.
 
 ## Primer arranque en PowerShell
 
@@ -51,7 +52,7 @@ docker compose up -d --build
 - API y contrato interactivo: http://localhost:8000/docs
 - Qdrant: http://localhost:6333/dashboard
 
-La API puede tardar en arrancar por la primera carga del modelo. `/api/v1/health` responde 200 cuando el proceso está disponible. **`/api/v1/ready` responde 503 mientras no exista una generación publicada**, aunque Qdrant y el modelo ya funcionen. En este equipo está publicada `s17_20261112_patents`; un entorno nuevo necesita construir y publicar su colección con los comandos siguientes. El campo `chat` indica configuración local de clave, sin consultar Gemini ni condicionar la disponibilidad del buscador.
+La API puede tardar en arrancar por la primera carga del modelo. `/api/v1/health` responde 200 cuando el proceso está disponible. **`/api/v1/ready` responde 503 mientras no exista una generación publicada**, aunque Qdrant y el modelo ya funcionen. En este equipo está publicada `s17_20261112_patents`; un entorno nuevo necesita construir y publicar su colección con los comandos siguientes. El campo `chat` indica configuración local de clave, sin consultar Gemini ni condicionar la disponibilidad del buscador. `/api/v1/chat/providers` informa si cada modelo del chat puede responder.
 
 Los puertos de Compose se publican solo en localhost. La CLI escribe el corpus. La API monta `data/` en modo de solo lectura con un subdirectorio escribible, `data/maintenance/`, para coordinar las paradas. En Qdrant escribe el historial en `chat_turns`. Ejecutar **un solo proceso API**, necesario para serializar turnos y reintentos. El servidor web de Vite es para la demostración local.
 
@@ -68,9 +69,33 @@ Detener antes los servicios `api` y `web` de Compose si ocupan esos puertos. Vit
 
 ## Conversación con fuentes
 
-Configurar `GEMINI_API_KEY` en `.env` y reiniciar la API. Se admite `GOOGLE_API_KEY` como alias; la primera tiene prioridad. `config/chat.json` fija `gemini-3.5-flash-lite`, recuperación híbrida y hasta cinco fragmentos, uno por documento. Abrir «Conversación», enviar una pregunta y pulsar sus citas para abrir fichas de la misma generación. Sin clave el buscador sigue disponible.
+El selector «Modelo» de la conversación elige quién redacta cada respuesta. Recuperación, citas e historial no cambian. `config/chat.json` define los dos modelos, la recuperación híbrida y hasta cinco fragmentos, uno por documento. Gemini es el predeterminado; el navegador recuerda la última elección.
 
-Gemini recibe la pregunta, los fragmentos con sus metadatos y hasta cuatro pares de pregunta/respuesta recientes. La recuperación utiliza la pregunta actual: explicitar el tema en los seguimientos. Los límites de evidencia distinguen resúmenes, metadatos y evidencia insuficiente; las citas comprueban pertenencia al contexto, no fidelidad semántica. Esa evaluación queda para S3.
+| Modelo | Requisito | Quién recibe la pregunta |
+| --- | --- | --- |
+| Gemini · `gemini-3.5-flash-lite` | `GEMINI_API_KEY` en `.env`; se admite el alias `GOOGLE_API_KEY`, con menor prioridad | Google: pregunta, fragmentos con metadatos y hasta cuatro pares de pregunta/respuesta recientes |
+| Modelo local · `qwen2.5:7b` | Ollama en ejecución con el modelo descargado | Solo el equipo que ejecuta Ollama |
+
+Preparar el modelo local una vez y mantener Ollama abierto:
+
+```powershell
+ollama pull qwen2.5:7b
+ollama serve
+```
+
+La API nativa usa `OLLAMA_BASE_URL`, por defecto `http://127.0.0.1:11434`. En Compose, la API llega al Ollama del equipo por `host.docker.internal:11434` y este conserva la GPU; Docker Desktop no ofrece GPU AMD a los contenedores. Ollama no tiene autenticación; con Docker Desktop no hace falta `OLLAMA_HOST=0.0.0.0`, que lo abre a la red local. Sin Ollama instalado, el perfil `ollama` lo ejecuta en un contenedor, solo con CPU:
+
+```powershell
+$env:DOCKER_OLLAMA_URL = 'http://ollama:11434'
+docker compose --profile ollama up -d
+docker compose exec ollama ollama pull qwen2.5:7b
+```
+
+`config/chat.json` fija el digest del modelo; si Ollama tiene otra versión de `qwen2.5:7b`, el selector la muestra como no disponible. El 9 de diciembre, en una RX 6600 XT de 8 GB con Vulkan, cada respuesta tardó 11–16 s; la primera carga añadió unos 10 s. Gemini tardó 2–6 s en las mismas seis preguntas. Sin GPU, un modelo de 7B puede superar el plazo de 120 s.
+
+Abrir «Conversación», elegir el modelo, enviar una pregunta y pulsar sus citas para abrir fichas de la misma generación. Si el modelo elegido no está disponible, «Editar pregunta» permite enviarla con el otro. Sin ningún modelo el buscador sigue disponible.
+
+La recuperación utiliza la pregunta actual: explicitar el tema en los seguimientos. Los límites de evidencia distinguen resúmenes, metadatos y evidencia insuficiente; las citas comprueban pertenencia al contexto, no fidelidad semántica. Esa evaluación queda para S3.
 
 La pestaña conserva el identificador de conversación y el envío pendiente en `sessionStorage`; recargar recupera el hilo desde Qdrant. «Reintentar el mismo envío» conserva el ID y evita duplicar un turno guardado. «Nueva conversación» inicia otro hilo, sin borrar el anterior. El respaldo de corpus **no incluye el historial**. No se admite ejecutar varias réplicas de la API en este incremento.
 
@@ -152,6 +177,8 @@ npm --prefix frontend run test:e2e
 .\.venv\Scripts\python.exe scripts/check_search.py --output data/checks/search.json
 # Opcional, consume cuota Gemini y guarda turnos reales:
 .\.venv\Scripts\python.exe scripts/check_chat.py
+# Igual con el modelo local; no consume cuota y escribe docs/evidence/chat-local.json:
+.\.venv\Scripts\python.exe scripts/check_chat.py --provider local
 ```
 
 Las pruebas de integración crean y eliminan solo colecciones y alias de prueba identificados por UUID. No modifican los alias `documents` y `passages`. Los datos sintéticos se usan únicamente en tests; los CSV de `corpus/` referencian registros reales de OpenAlex.

@@ -105,6 +105,22 @@
           ],
           "default": null,
           "title": "Index Generation"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "enum": [
+                "gemini",
+                "local"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provider"
         }
       },
       "required": [
@@ -194,6 +210,22 @@
             }
           ],
           "title": "Model"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "enum": [
+                "gemini",
+                "local"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provider"
         },
         "created_at": {
           "format": "date-time",

@@ -156,6 +156,30 @@ export function reference(document: Document) {
   return `${document.authors.map((a) => a.name).join(", ") || "Autoría sin informar"}. (${document.publication_date?.slice(0, 4) ?? "s. f."}). ${document.title}. ${document.doi ? `https://doi.org/${document.doi}` : document.source_url}`;
 }
 
+export type ChatProvider = "gemini" | "local";
+export const chatProviders: Record<ChatProvider, { name: string; by: string; note: string }> = {
+  gemini: {
+    name: "Gemini",
+    by: "con Gemini",
+    note: "Google recibe la pregunta, los fragmentos recuperados y los turnos recientes.",
+  },
+  local: {
+    name: "Modelo local",
+    by: "con el modelo local",
+    note: "Ollama genera la respuesta en el servidor de la aplicación, sin enviarla a terceros.",
+  },
+};
+export type ChatProviderStatus = {
+  id: ChatProvider;
+  model: string;
+  available: boolean;
+  reason: string | null;
+  operation_timeout_seconds: number;
+};
+export type ChatProvidersResponse = {
+  default_provider: ChatProvider;
+  providers: ChatProviderStatus[];
+};
 export type ChatRequest = {
   request_id: string;
   question: string;
@@ -166,6 +190,7 @@ export type ChatRequest = {
   date_from?: string;
   date_to?: string;
   publication_type?: string;
+  provider?: ChatProvider;
 };
 export type Citation = {
   marker: number;
@@ -191,6 +216,7 @@ export type ChatResponse = {
   citations: Citation[];
   context: { rank: number; document_id: string; passage_id: string; text_sha256: string; cited: boolean }[];
   model: string | null;
+  provider?: ChatProvider | null;
   created_at: string;
 };
 export type ChatTurn = { request: ChatRequest; response: ChatResponse };

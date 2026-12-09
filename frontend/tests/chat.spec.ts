@@ -11,16 +11,22 @@ const doc = {
   content_level: "abstract", technology: "ND", evidence: "ND",
   identities: [{ openalex_id: "https://openalex.org/W1", snapshot_id: "test", retrieved_at: "2026-11-15T00:00:00Z" }],
 };
+const ollamaDown = "Ollama no responde en el servidor. Inícialo y reintenta.";
 function response(body: any, index = 1) {
   return {
     conversation_id: conversationId, turn_id: body.request_id, turn_index: index,
     index_generation: generation, mode: body.mode, status: "answered", evidence_level: "abstract",
-    answer: "El resumen describe sensores para detectar caídas [1].", model: "test-provider", created_at: "2026-11-15T00:00:00Z",
+    answer: "El resumen describe sensores para detectar caídas [1].", created_at: "2026-11-15T00:00:00Z",
+    model: body.provider === "local" ? "qwen2.5:7b" : "gemini-3.5-flash-lite", provider: body.provider ?? "gemini",
     citations: [{ marker: 1, document_id: documentId, passage_id: passageId, title: doc.title, content_level: "abstract", document_type: "publication", source_url: doc.source_url, doi: null, publication_id: null, publication_date: doc.publication_date }],
     context: [{ rank: 1, document_id: documentId, passage_id: passageId, text_sha256: "a".repeat(64), cited: true }],
   };
 }
-async function setup(page: Page, bm25 = true) {
+async function setup(page: Page, bm25 = true, local = true) {
+  await page.route("**/api/v1/chat/providers", route => route.fulfill({ json: { default_provider: "gemini", providers: [
+    { id: "gemini", model: "gemini-3.5-flash-lite", available: true, reason: null, operation_timeout_seconds: 60 },
+    { id: "local", model: "qwen2.5:7b", available: local, reason: local ? null : ollamaDown, operation_timeout_seconds: 150 },
+  ] } }));
   await page.route("**/api/v1/ready", route => route.fulfill({ json: { status: "ready", chat: true } }));
   await page.route("**/api/v1/corpus", route => route.fulfill({ json: {
     index_generation: generation, document_count: 3, abstract_count: 2, published_at: "2026-11-15T00:00:00Z",
@@ -66,6 +72,61 @@ test("envía POST, abre citas, recupera el hilo y empieza otro", async ({ page }
   await page.getByRole("button", { name: "Nueva conversación", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Respuesta 1" })).toHaveCount(0);
   expect(JSON.parse(await page.evaluate(() => sessionStorage.getItem("nexo.conversation.v1")!))).toEqual({});
+});
+
+test("elige el modelo local, lo recuerda y lo indica en la respuesta", async ({ page }) => {
+  await setup(page);
+  const turns: any[] = [];
+  await page.route("**/api/v1/chat", async route => {
+    const body = route.request().postDataJSON();
+    const result = response(body, turns.length + 1);
+    turns.push({ request: body, response: result });
+    await route.fulfill({ json: result });
+  });
+  await page.route(`**/api/v1/chat/${conversationId}*`, route => route.fulfill({ json: {
+    conversation_id: conversationId, index_generation: generation, turns, next_cursor: null,
+  } }));
+  await page.goto("/");
+  const model = page.getByRole("combobox", { name: "Modelo", exact: true });
+  await expect(model).toHaveValue("gemini");
+  await expect(page.locator("#chat-model-note")).toHaveText(/^Google recibe la pregunta/);
+  await model.selectOption("local");
+  await expect(page.locator("#chat-model-note")).toHaveText(/sin enviarla a terceros\.$/);
+  await page.getByLabel("Tu pregunta", { exact: true }).fill("¿Qué sensores se estudian?");
+  await page.getByRole("button", { name: "Enviar pregunta" }).click();
+  await expect(page.getByText("Generada con el modelo local (qwen2.5:7b)", { exact: false })).toBeVisible();
+  expect(turns[0].request.provider).toBe("local");
+  await page.reload();
+  await expect(page.getByText("Generada con el modelo local (qwen2.5:7b)", { exact: false })).toBeVisible();
+  await expect(model).toHaveValue("local");
+});
+
+test("si el modelo elegido no está disponible, permite pasar la pregunta a otro", async ({ page }) => {
+  await setup(page, true, false);
+  const bodies: any[] = [];
+  await page.route("**/api/v1/chat", async route => {
+    const body = route.request().postDataJSON();
+    bodies.push(body);
+    if (body.provider === "local")
+      await route.fulfill({ status: 503, json: { detail: { code: "llm_unavailable", message: ollamaDown } } });
+    else await route.fulfill({ json: response(body) });
+  });
+  await page.goto("/");
+  const model = page.getByRole("combobox", { name: "Modelo", exact: true });
+  await expect(model.locator("option[value=local]")).toHaveText("Modelo local · qwen2.5:7b (no disponible)");
+  await model.selectOption("local");
+  await expect(page.locator("#chat-model-note")).toHaveText(`Modelo local no está disponible: ${ollamaDown}`);
+  await page.getByLabel("Tu pregunta", { exact: true }).fill("¿Qué sensores se usan?");
+  await page.getByRole("button", { name: "Enviar pregunta" }).click();
+  await expect(page.getByText(`${ollamaDown} Puedes editar la pregunta y elegir otro modelo.`)).toBeVisible();
+  await expect(model).toBeDisabled();
+  await page.getByRole("button", { name: "Editar pregunta" }).click();
+  await expect(page.getByLabel("Tu pregunta", { exact: true })).toHaveValue("¿Qué sensores se usan?");
+  await model.selectOption("gemini");
+  await page.getByRole("button", { name: "Enviar pregunta" }).click();
+  await expect(page.getByText("Generada con Gemini (gemini-3.5-flash-lite)", { exact: false })).toBeVisible();
+  expect(bodies.map(b => b.provider)).toEqual(["local", "gemini"]);
+  expect(bodies[1].request_id).not.toBe(bodies[0].request_id);
 });
 
 test("reintenta un envío fallido con el mismo ID y sin duplicar turnos", async ({ page }) => {
