@@ -31,6 +31,10 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("epo_ops_consumer_secret", "EPO_CONSUMER_SECRET"),
     )
+    # Not OLLAMA_HOST: that variable configures the Ollama server's own bind address.
+    ollama_base_url: str = Field(
+        default="http://127.0.0.1:11434", pattern=r"^https?://[^\s/]+(:\d+)?/?$"
+    )
     embedding_device: str = "cpu"
     embedding_threads: int = Field(default=4, ge=1, le=32)
 

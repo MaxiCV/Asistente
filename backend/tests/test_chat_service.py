@@ -1,15 +1,16 @@
 import asyncio
+import hashlib
 import json
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from app.chat.errors import ChatError
-from app.chat.history import ChatHistoryStore
+from app.chat.history import ChatHistoryStore, request_hash
 from app.chat.prompt import INSUFFICIENT, SYSTEM, make_prompt
 from app.chat.service import ChatService, validated_answer
-from app.contracts import ChatConfig, ChatRequest, LlmAnswer
-from app.core.config import Settings
+from app.contracts import ChatConfig, ChatRequest, LlmAnswer, OllamaChatConfig
+from app.core.config import Settings, chat_config
 from app.indexing.chunking import make_passages
 from app.search.service import RetrievedPassage
 from qdrant_client import AsyncQdrantClient
@@ -75,7 +76,13 @@ def test_prompt_bounds_and_historical_markers():
         )
         for n in range(6)
     ]
-    prompt, evidence = make_prompt("¿Qué sabemos? {untrusted}", passages(), history, ChatConfig())
+    prompt, evidence = make_prompt(
+        "¿Qué sabemos? {untrusted}",
+        passages(),
+        history,
+        max_history_turns=4,
+        max_prompt_chars=40000,
+    )
     data = json.loads(evidence)
     assert len(data["history"]) == 4 and data["history"][0]["question"] == "Pregunta 2"
     assert all("[1]" not in h["answer"] for h in data["history"])
@@ -83,7 +90,27 @@ def test_prompt_bounds_and_historical_markers():
     assert "métodos, resultados" in SYSTEM and "concesión" in SYSTEM
     assert "{untrusted}" in prompt.format(evidence=evidence)
     with pytest.raises(ValueError, match="presupuesto"):
-        make_prompt("Pregunta", passages(), [], ChatConfig(max_prompt_chars=2000))
+        make_prompt("Pregunta", passages(), [], max_history_turns=4, max_prompt_chars=2000)
+
+
+def test_provider_config_pins_tagged_model_and_fits_context():
+    local = chat_config().local
+    assert (local.model, local.provider) == ("qwen2.5:7b", "ollama")
+    with pytest.raises(ValueError):
+        OllamaChatConfig(model="qwen2.5")  # Bare names resolve to a moving ":latest".
+    with pytest.raises(ValueError, match="context_window"):
+        OllamaChatConfig(context_window=4096)
+    with pytest.raises(ValueError):
+        ChatConfig(default_provider="otro")
+
+
+def test_request_hash_unchanged_for_turns_saved_before_provider_selection():
+    request = ChatRequest(request_id=uuid4(), question="Pregunta")
+    legacy = request.model_dump(mode="json")
+    legacy.pop("provider")
+    text = json.dumps(legacy, sort_keys=True, separators=(",", ":"))
+    assert request_hash(request) == hashlib.sha256(text.encode()).hexdigest()
+    assert request_hash(request.model_copy(update={"provider": "local"})) != request_hash(request)
 
 
 def test_serialization_retries_and_ambiguous_writes():
@@ -148,7 +175,7 @@ def test_operation_deadline_cancels_without_persistence():
         settings = Settings(_env_file=None)
         store = ChatHistoryStore(settings, AsyncQdrantClient(":memory:"))
         answers = Answers()
-        config = ChatConfig(operation_timeout_seconds=0.02)
+        config = ChatConfig(gemini={"operation_timeout_seconds": 0.02})
         service = ChatService(
             settings,
             config,

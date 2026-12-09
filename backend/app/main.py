@@ -1,7 +1,8 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager, contextmanager
 from time import perf_counter
-from typing import Annotated
+from typing import Annotated, get_args
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Query
@@ -15,10 +16,13 @@ from app.catalog.generations import (
 )
 from app.chat.errors import ChatError
 from app.chat.history import ChatHistoryStore
-from app.chat.llm import GeminiAnswerer
+from app.chat.llm import answerer, provider_problem
 from app.chat.service import ChatService
 from app.contracts import (
     ChatConfig,
+    ChatProvider,
+    ChatProvidersResponse,
+    ChatProviderStatus,
     ChatRequest,
     ChatResponse,
     ConversationResponse,
@@ -49,7 +53,8 @@ def create_app(
     settings: Settings | None = None,
     encoder_factory=LocalEncoder,
     *,
-    llm_factory=GeminiAnswerer,
+    llm_factory=answerer,
+    llm_probe=provider_problem,
     history_factory=ChatHistoryStore,
     chat_settings: ChatConfig | None = None,
 ) -> FastAPI:
@@ -86,7 +91,8 @@ def create_app(
         title="Buscador de literatura sobre detección de caídas",
         version="0.3.0",
         description="Búsqueda semántica, BM25 e híbrida de publicaciones y patentes. "
-        "Chat RAG con LlamaIndex, Gemini, referencias y generación fijada. Calidad en Sprint 3.",
+        "Chat RAG con LlamaIndex, Gemini o un modelo local en Ollama, referencias y "
+        "generación fijada. Calidad en Sprint 3.",
         lifespan=lifespan,
     )
 
@@ -286,6 +292,32 @@ def create_app(
     )
     async def chat(request: ChatRequest):
         return await api.state.chat_service.answer(request)
+
+    async def probe(name):
+        try:
+            return await llm_probe(settings, chat_options.provider(name))
+        except Exception as exc:
+            logger.warning("Comprobación del proveedor %s fallida: %s", name, type(exc).__name__)
+            return "No se pudo comprobar el proveedor."
+
+    # Registered before /chat/{conversation_id}, which would otherwise reject the path.
+    @api.get("/api/v1/chat/providers", response_model=ChatProvidersResponse, tags=["Conversación"])
+    async def chat_providers():
+        names = get_args(ChatProvider)
+        problems = await asyncio.gather(*(probe(name) for name in names))
+        return ChatProvidersResponse(
+            default_provider=chat_options.default_provider,
+            providers=[
+                ChatProviderStatus(
+                    id=name,
+                    model=chat_options.provider(name).model,
+                    available=problem is None,
+                    reason=problem,
+                    operation_timeout_seconds=chat_options.provider(name).operation_timeout_seconds,
+                )
+                for name, problem in zip(names, problems, strict=True)
+            ],
+        )
 
     @api.get(
         "/api/v1/chat/{conversation_id}",

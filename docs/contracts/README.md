@@ -67,7 +67,8 @@ El CSV registra selección del corpus. Las consultas y los juicios de relevancia
 | GET /documents/{document_id} | UUID + generación → DocumentResponse | Implementada: detalle de la misma generación, 404 si el UUID no existe |
 | GET /corpus | CorpusResponse | Implementada: manifiesto activo, cobertura, subtipos, primera publicación y último mantenimiento |
 | POST /chat | ChatRequest → ChatResponse | Implementada: recuperación, generación, citas y guardado confirmado |
-| GET /chat/{conversation_id} | UUID, after, limit → ConversationResponse | Implementada: turnos ordenados, sin invocar encoder ni Gemini |
+| GET /chat/providers | ChatProvidersResponse | Implementada: disponibilidad de Gemini y del modelo local, sin generar texto |
+| GET /chat/{conversation_id} | UUID, after, limit → ConversationResponse | Implementada: turnos ordenados, sin invocar encoder ni proveedor |
 
 Todas las rutas llevan prefijo `/api/v1`. Búsqueda de 1–300 caracteres útiles, página desde 1, tamaño por defecto 20/máximo 100. Chat de 1–1000 caracteres, sujeto además al presupuesto del encoder local. `RetrievalParams` comparte modo y filtros sin imponer el máximo de búsqueda al chat. Filtros: fecha inclusiva, tipo y subtipo. Fechas invertidas, entradas vacías e identificadores inválidos devuelven 422.
 
@@ -91,7 +92,11 @@ La búsqueda agrupa todos los documentos filtrados para ordenar de forma determi
 
 Un único proceso API bloquea solicitud y luego conversación durante lectura, generación y guardado. Repetir UUID y cuerpo devuelve el turno guardado; cambiar el cuerpo produce 409 `request_id_conflict`. Sin conversación inicial se deriva un UUID5 estable de la solicitud. Se confirma persistencia antes del 200; un fallo ambiguo se reconcilia reintentando el mismo envío. No se garantiza ejecutar el proveedor una sola vez si el proceso cae antes de guardar.
 
-GET devuelve hasta `limit` turnos (20 por defecto, máximo 100), ordenados por `turn_index`; `next_cursor` se pasa como `after`. Puede leer conversaciones de una generación retirada, aunque abrir fichas o continuar esa conversación devuelva 409. Los límites de 30 s proveedor, 60 s operación y 75 s navegador son independientes del timeout de búsqueda.
+GET devuelve hasta `limit` turnos (20 por defecto, máximo 100), ordenados por `turn_index`; `next_cursor` se pasa como `after`. Puede leer conversaciones de una generación retirada, aunque abrir fichas o continuar esa conversación devuelva 409.
+
+`ChatRequest.provider` elige `gemini` o `local`; ausente, se usa `default_provider` de `ChatConfig`. `ChatResponse` registra `provider` y `model` solo cuando un modelo redactó el turno. Una conversación puede alternar modelos entre turnos. El hash de una petición sin `provider` omite esa clave, de modo que los turnos guardados antes del selector siguen validando. Repetir un `request_id` con otro proveedor produce 409 `request_id_conflict`.
+
+Cada proveedor define su presupuesto de entrada y sus plazos: Gemini, 40.000 caracteres, 30 s de proveedor y 60 s de operación; el modelo local, 20.000 caracteres, 120 s y 150 s. El modelo local fija etiqueta y digest de Ollama, y `context_window` debe cubrir el presupuesto a dos caracteres por token más la salida; con `qwen2.5:7b` se midieron entre 3,4 y 3,7. Antes de generar, el adaptador comprueba en Ollama el modelo y su digest. El navegador espera 15 s más que la operación del modelo elegido. Estos plazos son independientes del timeout de búsqueda.
 
 | HTTP / código | Situación |
 | --- | --- |
@@ -99,10 +104,10 @@ GET devuelve hasta `limit` turnos (20 por defecto, máximo 100), ordenados por `
 | 409 `request_id_conflict`, `conversation_generation_mismatch` | Clave reutilizada con otro cuerpo o cambio de generación del hilo |
 | 409 `generation_retired`, `search_mode_unavailable` | Generación ausente/no publicada o modo sin BM25 |
 | 422 `query_not_encodable` | Presupuesto de tokens excedido; otras validaciones usan `RequestValidationResponse` de FastAPI |
-| 503 `llm_unavailable` | Clave ausente o proveedor no inicializable |
+| 503 `llm_unavailable` | Clave Gemini ausente, Ollama detenido, modelo local sin descargar o con otro digest |
 | 502 `llm_failed` | Timeout, rechazo remoto o respuesta estructurada inválida |
 | 503 `chat_history_unavailable` | Lectura, escritura o integridad de historial fallida |
 | 503 `model_unavailable`, `corpus_unavailable`, `dependency_unavailable` | Fallo del recuperador, sin convertirlo en contexto vacío |
 
-OpenAPI documenta ambos formatos de 422. `/ready.chat` es un indicador local de clave configurada fuera de `checks`: no consulta Gemini y no cambia la disponibilidad del buscador. Configuración, datos enviados al proveedor y límites operativos: [SCRUM-18](../implementation-scrum-18.md).
+OpenAPI documenta ambos formatos de 422. `/ready.chat` es un indicador local de clave Gemini configurada fuera de `checks`: no consulta Gemini y no cambia la disponibilidad del buscador. `/chat/providers` comprueba cada modelo: la clave de Gemini y, en Ollama, el servidor, el modelo y su digest, con un límite de 3 s y sin generar texto. Cuando un modelo no está disponible, `reason` explica por qué sin incluir detalles internos. Configuración, datos enviados al proveedor y límites operativos: [SCRUM-18](../implementation-scrum-18.md).
 

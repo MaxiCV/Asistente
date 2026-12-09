@@ -10,7 +10,11 @@ from app.contracts import ChatTurn, ConversationResponse
 
 
 def request_hash(request):
-    text = json.dumps(request.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    data = request.model_dump(mode="json")
+    # Turns saved before provider selection were hashed without this key.
+    if data.get("provider") is None:
+        data.pop("provider", None)
+    text = json.dumps(data, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
 
 

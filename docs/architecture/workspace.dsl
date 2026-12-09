@@ -14,7 +14,7 @@ workspace "Plataforma de búsqueda y consulta para I+D" "Sprint 1 semántica; Sp
         epo = softwareSystem "EPO OPS" "Patentes capturadas y seleccionadas desde Sprint 2; cobertura acotada." {
             tags "Externo,Sprint2"
         }
-        llm = softwareSystem "Proveedor LLM" "Gemini 3.5 Flash-Lite para síntesis con fuentes; evaluación de respuestas en Sprint 3." {
+        llm = softwareSystem "Proveedor LLM" "Gemini 3.5 Flash-Lite o qwen2.5:7b local en Ollama, a elección por petición; evaluación de respuestas en Sprint 3." {
             tags "Externo,Sprint2"
         }
         plataforma = softwareSystem "Plataforma de consulta para I+D" "Corpus local acotado; búsqueda semántica, léxica, híbrida y conversación." {
@@ -31,7 +31,7 @@ workspace "Plataforma de búsqueda y consulta para I+D" "Sprint 1 semántica; Sp
                 conversacion = component "Conversación" "Turnos serializados e idempotencia; generación fija e historial Qdrant. Reformulación en S3." "Python, LlamaIndex, qdrant-client" {
                     tags "Sprint2"
                 }
-                generacion = component "Síntesis y referencias" "Gemini recibe contexto; comprueba todos los marcadores e IDs citados. Calidad pendiente." "LlamaIndex, google-genai" {
+                generacion = component "Síntesis y referencias" "Gemini u Ollama reciben contexto; comprueba todos los marcadores e IDs citados. Calidad pendiente." "LlamaIndex, google-genai, ollama" {
                     tags "Sprint2"
                 }
             }

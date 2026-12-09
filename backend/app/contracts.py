@@ -443,19 +443,58 @@ class PatentSnapshotManifest(Contract):
 
 
 SearchMode = Literal["semantic", "lexical", "hybrid"]
+ChatProvider = Literal["gemini", "local"]
+# Ollama resolves a bare name to ":latest"; an explicit tag keeps the model identifiable.
+OllamaModel = Annotated[
+    str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+$", max_length=200)
+]
+# qwen2.5:7b measured 3.4–3.7 characters per token on this corpus's prompts; 2 leaves room
+# for other tokenizers and for identifier-heavy evidence.
+PROMPT_CHARS_PER_TOKEN = 2
 
 
-class ChatConfig(Contract):
+class GeminiChatConfig(Contract):
     provider: Literal["google-genai"] = "google-genai"
     model: Text = "gemini-3.5-flash-lite"
     temperature: float | None = Field(default=None, ge=0, le=2)
     max_output_tokens: int = Field(default=2048, ge=128, le=8192)
-    top_k: int = Field(default=5, ge=1, le=10)
-    max_history_turns: int = Field(default=4, ge=0, le=20)
     max_prompt_chars: int = Field(default=40000, ge=2000, le=200000)
     timeout_seconds: float = Field(default=30, gt=0, le=60)
     operation_timeout_seconds: float = Field(default=60, gt=0, le=65)
+
+
+class OllamaChatConfig(Contract):
+    provider: Literal["ollama"] = "ollama"
+    model: OllamaModel = "qwen2.5:7b"
+    digest: Sha256 | None = None
+    temperature: float | None = Field(default=0, ge=0, le=2)
+    max_output_tokens: int = Field(default=1024, ge=128, le=8192)
+    context_window: int = Field(default=12288, ge=2048, le=131072)
+    max_prompt_chars: int = Field(default=20000, ge=2000, le=200000)
+    timeout_seconds: float = Field(default=120, gt=0, le=600)
+    operation_timeout_seconds: float = Field(default=150, gt=0, le=630)
+    keep_alive: Text = "30m"
+    think: bool | None = False
+
+    @model_validator(mode="after")
+    def fits_context(self):
+        # Ollama trims input that exceeds num_ctx without failing, rules included.
+        needed = self.max_prompt_chars / PROMPT_CHARS_PER_TOKEN + self.max_output_tokens
+        if needed > self.context_window:
+            raise ValueError("max_prompt_chars y max_output_tokens no caben en context_window")
+        return self
+
+
+class ChatConfig(Contract):
+    default_provider: ChatProvider = "gemini"
+    gemini: GeminiChatConfig = Field(default_factory=GeminiChatConfig)
+    local: OllamaChatConfig = Field(default_factory=OllamaChatConfig)
+    top_k: int = Field(default=5, ge=1, le=10)
+    max_history_turns: int = Field(default=4, ge=0, le=20)
     default_mode: SearchMode = "hybrid"
+
+    def provider(self, name: ChatProvider) -> GeminiChatConfig | OllamaChatConfig:
+        return self.local if name == "local" else self.gemini
 
 
 class ChatRequest(Contract):
@@ -470,6 +509,7 @@ class ChatRequest(Contract):
     date_to: date | None = None
     publication_type: Text | None = None
     index_generation: GenerationId | None = None
+    provider: ChatProvider | None = None
 
     @model_validator(mode="after")
     def valid_dates(self):
@@ -478,7 +518,9 @@ class ChatRequest(Contract):
         return self
 
     def retrieval(self, default_mode):
-        values = self.model_dump(exclude={"request_id", "question", "conversation_id", "mode"})
+        values = self.model_dump(
+            exclude={"request_id", "question", "conversation_id", "mode", "provider"}
+        )
         return RetrievalParams(q=self.question, mode=self.mode or default_mode, **values)
 
 
@@ -535,6 +577,7 @@ class ChatResponse(Contract):
     citations: list[Citation]
     context: list[ContextPassage]
     model: Text | None
+    provider: ChatProvider | None = None
     created_at: AwareDatetime
 
     @model_validator(mode="after")
@@ -598,3 +641,16 @@ class ConversationResponse(Contract):
     index_generation: GenerationId
     turns: list[ChatTurn]
     next_cursor: int | None = Field(default=None, ge=1)
+
+
+class ChatProviderStatus(Contract):
+    id: ChatProvider
+    model: Text
+    available: bool
+    reason: Text | None = None
+    operation_timeout_seconds: float = Field(gt=0)
+
+
+class ChatProvidersResponse(Contract):
+    default_provider: ChatProvider
+    providers: list[ChatProviderStatus]

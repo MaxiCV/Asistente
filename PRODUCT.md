@@ -36,7 +36,7 @@ Se trabaja sobre la colección disponible y su contenido real. El producto no pr
 - Flujo disponible: escribir una consulta, aplicar filtros de fecha y tipo, recorrer resultados, abrir una ficha, revisar título/resumen/procedencia, visitar la fuente y copiar la referencia.
 - La CLI captura, prepara, publica y mantiene el corpus; la interfaz web consulta la API. La API no recibe la clave de OpenAlex.
 - La búsqueda semántica actual funciona sin consultar proveedores externos cuando el corpus y los pesos del modelo ya están preparados. La captura, la descarga inicial de pesos y la apertura de fuentes externas sí requieren conectividad.
-- El chat requiere Gemini: recibe pregunta, fuentes recuperadas y hasta cuatro turnos recientes. El historial se guarda en Qdrant y la pestaña conserva el identificador para recuperarlo. «Nueva conversación» no elimina el historial anterior.
+- El chat usa Gemini o un modelo local en Ollama, a elección. Gemini recibe pregunta, fuentes recuperadas y hasta cuatro turnos recientes; el modelo local procesa lo mismo sin salir del equipo que ejecuta Ollama. El historial se guarda en Qdrant y la pestaña conserva el identificador para recuperarlo. «Nueva conversación» no elimina el historial anterior.
 - La paginación y el detalle mantienen la versión de colección elegida al comenzar la búsqueda. Una actualización del corpus no debe cambiar silenciosamente los documentos de esa consulta.
 
 Las instrucciones de ejecución y mantenimiento están en [README.md](README.md) y [docs/demo-local.md](docs/demo-local.md). El vocabulario de generaciones, manifiestos y publicación se mantiene en [GLOSSARY.md](GLOSSARY.md).
@@ -52,7 +52,7 @@ Estado al 28 de noviembre de 2026. Las comprobaciones funcionales del chat está
 | Fuentes | OpenAlex y EPO OPS; colección local de 100 publicaciones y seis patentes/solicitudes. | Ampliar cobertura solo mediante selección revisada. |
 | Búsqueda | Semántica local, BM25 e híbrida por RRF; filtros por fecha y tipo, resultados sin documentos duplicados y paginación. BM25 compara términos sin traducción. | Comparación de relevancia de los tres modos en S3. |
 | Lectura y referencias | Fichas de publicaciones y patentes con procedencia, enlaces, clasificación preliminar y copia de referencia. Las citas del chat abren la ficha de la generación consultada. Los registros sin resumen se identifican como solo metadatos. | Evaluar qué afirmaciones respalda el contenido citado. |
-| Conversación | Gemini mediante LlamaIndex, fuentes citadas, niveles de evidencia e historial persistente fijado a una generación. | Reformulación de seguimientos y evaluación de respuestas en Sprint 3. |
+| Conversación | Gemini o modelo local (Ollama) mediante LlamaIndex, elegido en la interfaz; fuentes citadas, niveles de evidencia e historial persistente fijado a una generación. | Reformulación de seguimientos y evaluación de respuestas en Sprint 3. |
 | Corpus y recuperación | Snapshots, revisión CSV, publicación, rollback y respaldo del corpus. Restauración ensayada en Sprint 1. Retiro controlado implementado y verificado en la copia local para SCRUM-26. | Integrar el retiro en la versión distribuida y ensayar desde cero la restauración de la colección mixta con búsqueda y chat (SCRUM-27). |
 | Validación | Registros de pruebas funcionales, integración, recuperación, operación offline y recorridos de navegador. | Evaluación de relevancia y respaldo de respuestas, comparación de modos de búsqueda y arnés RAGAS en Sprint 3. |
 

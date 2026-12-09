@@ -4,6 +4,7 @@ from uuid import UUID, uuid5
 
 from app.chat.errors import ChatError
 from app.chat.history import TurnLocks, request_hash
+from app.chat.llm import NAMES
 from app.chat.prompt import INSUFFICIENT, MARKER, make_prompt
 from app.contracts import (
     ChatResponse,
@@ -71,8 +72,10 @@ class ChatService:
         self.locks = TurnLocks()
 
     async def answer(self, request):
+        selected = request.provider or self.config.default_provider
+        options = self.config.provider(selected)
         try:
-            async with asyncio.timeout(self.config.operation_timeout_seconds):
+            async with asyncio.timeout(options.operation_timeout_seconds):
                 async with self.locks.hold(("request", request.request_id)):
                     saved = await self.history.lookup(request)
                     if saved:
@@ -81,7 +84,7 @@ class ChatService:
                         CONVERSATION_NAMESPACE, str(request.request_id)
                     )
                     async with self.locks.hold(("conversation", conversation)):
-                        return await self._answer(request, conversation)
+                        return await self._answer(request, conversation, selected, options)
         except TimeoutError:
             raise ChatError(
                 502,
@@ -89,7 +92,7 @@ class ChatService:
                 "La operación excedió el tiempo disponible. Reintenta el mismo envío.",
             ) from None
 
-    async def _answer(self, request, conversation):
+    async def _answer(self, request, conversation, selected, options):
         history = await self.history.read(
             conversation, limit=max(1, self.config.max_history_turns), descending=True
         )
@@ -111,34 +114,42 @@ class ChatService:
         # call the provider or persist a turn; the surrounding reader closes its client.
         pinned, passages = await asyncio.to_thread(self.retrieve, params, self.config.top_k)
         answer, citations, level, reason = INSUFFICIENT, [], "none", None
-        model = None
+        model = used = None
         if passages:
+            name = NAMES[options.provider]
             try:
-                provider = self.llm_factory(self.settings, self.config)
+                provider = self.llm_factory(self.settings, options)
+            except ChatError:
+                raise
+            except Exception:
+                raise ChatError(503, "llm_unavailable", f"No se pudo iniciar {name}.") from None
+            try:
+                prompt, evidence = make_prompt(
+                    request.question,
+                    passages,
+                    history,
+                    max_history_turns=self.config.max_history_turns,
+                    max_prompt_chars=options.max_prompt_chars,
+                )
+                async with asyncio.timeout(options.timeout_seconds):
+                    raw = await provider.answer(prompt, evidence)
+                model, used = options.model, selected
+                answer, citations, level, reason = validated_answer(raw, passages)
             except ChatError:
                 raise
             except Exception:
                 raise ChatError(
-                    503, "llm_unavailable", "No se pudo iniciar el proveedor Gemini."
-                ) from None
-            try:
-                prompt, evidence = make_prompt(request.question, passages, history, self.config)
-                async with asyncio.timeout(self.config.timeout_seconds):
-                    raw = await provider.answer(prompt, evidence)
-                model = self.config.model
-                answer, citations, level, reason = validated_answer(raw, passages)
-            except Exception:
-                raise ChatError(
                     502,
                     "llm_failed",
-                    "Gemini no pudo generar una respuesta válida. Reintenta el mismo envío.",
+                    f"{name[:1].upper()}{name[1:]} no pudo generar una respuesta válida. "
+                    "Reintenta el mismo envío.",
                 ) from None
             finally:
                 try:
                     await provider.aclose()
                 except Exception:
                     raise ChatError(
-                        502, "llm_failed", "No se pudo cerrar la operación de Gemini."
+                        502, "llm_failed", f"No se pudo cerrar la operación con {name}."
                     ) from None
         cited = {c.marker for c in citations}
         response = ChatResponse(
@@ -152,6 +163,7 @@ class ChatService:
             answer=answer,
             citations=citations,
             model=model,
+            provider=used,
             created_at=datetime.now(UTC),
             context=[
                 ContextPassage(

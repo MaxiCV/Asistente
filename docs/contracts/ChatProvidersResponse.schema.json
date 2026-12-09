@@ -1,0 +1,76 @@
+{
+  "$defs": {
+    "ChatProviderStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "enum": [
+            "gemini",
+            "local"
+          ],
+          "title": "Id",
+          "type": "string"
+        },
+        "model": {
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "available": {
+          "title": "Available",
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "operation_timeout_seconds": {
+          "exclusiveMinimum": 0,
+          "title": "Operation Timeout Seconds",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "model",
+        "available",
+        "operation_timeout_seconds"
+      ],
+      "title": "ChatProviderStatus",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "default_provider": {
+      "enum": [
+        "gemini",
+        "local"
+      ],
+      "title": "Default Provider",
+      "type": "string"
+    },
+    "providers": {
+      "items": {
+        "$ref": "#/$defs/ChatProviderStatus"
+      },
+      "title": "Providers",
+      "type": "array"
+    }
+  },
+  "required": [
+    "default_provider",
+    "providers"
+  ],
+  "title": "ChatProvidersResponse",
+  "type": "object"
+}

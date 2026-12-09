@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Buscador de literatura sobre detección de caídas",
-    "description": "Búsqueda semántica, BM25 e híbrida de publicaciones y patentes. Chat RAG con LlamaIndex, Gemini, referencias y generación fijada. Calidad en Sprint 3.",
+    "description": "Búsqueda semántica, BM25 e híbrida de publicaciones y patentes. Chat RAG con LlamaIndex, Gemini o un modelo local en Ollama, referencias y generación fijada. Calidad en Sprint 3.",
     "version": "0.3.0"
   },
   "paths": {
@@ -486,6 +486,27 @@
         }
       }
     },
+    "/api/v1/chat/providers": {
+      "get": {
+        "tags": [
+          "Conversación"
+        ],
+        "summary": "Chat Providers",
+        "operationId": "chat_providers_api_v1_chat_providers_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatProvidersResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/chat/{conversation_id}": {
       "get": {
         "tags": [
@@ -647,6 +668,79 @@
         "type": "object",
         "title": "Bm25Config"
       },
+      "ChatProviderStatus": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "gemini",
+              "local"
+            ],
+            "title": "Id"
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Model"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "operation_timeout_seconds": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Operation Timeout Seconds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "model",
+          "available",
+          "operation_timeout_seconds"
+        ],
+        "title": "ChatProviderStatus"
+      },
+      "ChatProvidersResponse": {
+        "properties": {
+          "default_provider": {
+            "type": "string",
+            "enum": [
+              "gemini",
+              "local"
+            ],
+            "title": "Default Provider"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/ChatProviderStatus"
+            },
+            "type": "array",
+            "title": "Providers"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "default_provider",
+          "providers"
+        ],
+        "title": "ChatProvidersResponse"
+      },
       "ChatRequest": {
         "properties": {
           "request_id": {
@@ -745,6 +839,21 @@
               }
             ],
             "title": "Index Generation"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "gemini",
+                  "local"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
           }
         },
         "additionalProperties": false,
@@ -834,6 +943,21 @@
               }
             ],
             "title": "Model"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "gemini",
+                  "local"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
           },
           "created_at": {
             "type": "string",

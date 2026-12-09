@@ -10,16 +10,22 @@ from uuid import uuid4
 import httpx
 from app.core.files import atomic_json
 
+ADAPTERS = {"gemini": "llama-index-llms-google-genai", "local": "llama-index-llms-ollama"}
+OUTPUTS = {"gemini": "docs/evidence/scrum-18-chat.json", "local": "docs/evidence/chat-local.json"}
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8000/api/v1")
-    parser.add_argument("--output", type=Path, default=Path("docs/evidence/scrum-18-chat.json"))
+    parser.add_argument("--provider", choices=sorted(ADAPTERS), default="gemini")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    output = args.output or Path(OUTPUTS[args.provider])
     report = {
         "checked_at": datetime.now(UTC).isoformat(),
         "quality_evaluated": False,
-        "adapter_version": version("llama-index-llms-google-genai"),
+        "provider": args.provider,
+        "adapter_version": version(ADAPTERS[args.provider]),
         "checks": [],
     }
     cases = [
@@ -41,7 +47,14 @@ def main():
         ("outside_domain", "¿Cuál es la receta de una torta de chocolate?"),
     ]
     passed = True
-    with httpx.Client(base_url=args.url.rstrip("/") + "/", timeout=75) as client:
+    with httpx.Client(base_url=args.url.rstrip("/") + "/", timeout=30) as client:
+        status = next(
+            p for p in client.get("chat/providers").json()["providers"] if p["id"] == args.provider
+        )
+        report["model"] = status["model"]
+        if not status["available"]:
+            raise SystemExit(f"{args.provider} no disponible: {status['reason']}")
+        client.timeout = httpx.Timeout(status["operation_timeout_seconds"] + 15)
         response = client.get("corpus")
         response.raise_for_status()
         generation = response.json()["index_generation"]
@@ -54,6 +67,7 @@ def main():
                 "index_generation": generation,
                 "mode": "hybrid",
                 "document_type": "all",
+                "provider": args.provider,
             }
             if name == "followup" and conversation:
                 body["conversation_id"] = conversation
@@ -85,7 +99,7 @@ def main():
                 item.update(valid=valid, response=result)
                 passed = passed and valid
             report["checks"].append(item)
-            atomic_json(args.output, report)
+            atomic_json(output, report)
             print(
                 json.dumps(
                     {
@@ -99,7 +113,7 @@ def main():
             client.get("corpus").json()["index_generation"] == generation
         )
     report["passed"] = passed and report["active_generation_unchanged"]
-    atomic_json(args.output, report)
+    atomic_json(output, report)
     return 0 if report["passed"] else 1
 
 

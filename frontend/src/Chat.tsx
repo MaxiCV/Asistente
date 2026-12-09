@@ -1,11 +1,21 @@
 import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import Icon from "./Icon";
 import { Alert, Button, Skeleton } from "@mui/material";
-import { ApiError, newRequestId, request, typeLabel } from "./api";
-import type { ChatRequest, ChatResponse, ChatTurn, ConversationResponse, Corpus, Criteria } from "./api";
+import { ApiError, chatProviders, newRequestId, request, typeLabel } from "./api";
+import type { ChatProvider, ChatProvidersResponse, ChatRequest, ChatResponse, ChatTurn, ConversationResponse, Corpus, Criteria } from "./api";
 
 const SESSION_KEY = "nexo.conversation.v1";
+const PROVIDER_KEY = "nexo.provider.v1";
+// Server deadline used until the provider list loads: the local model's, the longest.
+const FALLBACK_DEADLINE_SECONDS = 150;
 type Session = { conversation_id?: string; index_generation?: string; pending?: ChatRequest };
+function readProvider(): ChatProvider | null {
+  try {
+    const value = localStorage.getItem(PROVIDER_KEY);
+    return value === "gemini" || value === "local" ? value : null;
+  } catch { return null; }
+}
 const levels = {
   abstract: "Basado en resúmenes",
   metadata_only: "Solo metadatos",
@@ -25,8 +35,9 @@ function readSession(): Session {
 }
 function message(error: Error) {
   if (!(error instanceof ApiError)) return "No se pudo recuperar la conversación. Reintenta.";
+  // The server names the provider and what is missing: key, Ollama or the model.
+  if (error.code === "llm_unavailable") return `${error.message} Puedes editar la pregunta y elegir otro modelo.`;
   return ({
-    llm_unavailable: "El chat necesita una clave Gemini disponible en el servidor. Puedes seguir usando el buscador.",
     llm_failed: "No se pudo completar la respuesta. Puedes reintentar el mismo envío.",
     chat_history_unavailable: "No se pudo confirmar el historial. Reintenta el mismo envío para comprobar si quedó guardado.",
     conversation_not_found: "Esta conversación ya no está disponible. Inicia una nueva.",
@@ -63,7 +74,19 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
   const currentSession = useRef(session);
   const heading = useRef<HTMLHeadingElement>(null);
   const focusAnswer = useRef(false);
+  const providers = useQuery({
+    queryKey: ["chat-providers"],
+    queryFn: ({ signal }) => request<ChatProvidersResponse>("chat/providers", signal),
+    refetchInterval: 30000,
+  });
+  const [chosen, setChosen] = useState<ChatProvider | null>(readProvider);
+  const provider = chosen ?? providers.data?.default_provider ?? "gemini";
+  const providerStatus = providers.data?.providers.find(p => p.id === provider);
 
+  function choose(value: ChatProvider) {
+    setChosen(value);
+    try { localStorage.setItem(PROVIDER_KEY, value); } catch { /* The choice lasts while the tab is open. */ }
+  }
   function persist(value: Session) {
     currentSession.current = value;
     setSession(value);
@@ -138,9 +161,12 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
     controller.current = abort;
     persist({ ...currentSession.current, pending: body });
     setBusy(true); setError(null);
+    // The browser waits past the server's deadline for the provider of this send.
+    const deadline = providers.data?.providers.find(p => p.id === (body.provider ?? providers.data?.default_provider))
+      ?.operation_timeout_seconds ?? FALLBACK_DEADLINE_SECONDS;
     try {
       const result = await request<ChatResponse>("chat", abort.signal,
-        { method: "POST", body, timeoutMs: 75000 });
+        { method: "POST", body, timeoutMs: (deadline + 15) * 1000 });
       if (epoch.current !== version) return;
       focusAnswer.current = true;
       setTurns(current => [...current.filter(t => t.response.turn_id !== result.turn_id), { request: body, response: result }]
@@ -160,7 +186,7 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
       conversation_id: session.conversation_id, index_generation: session.index_generation,
       mode, document_type: filters.document_type,
       date_from: filters.date_from || undefined, date_to: filters.date_to || undefined,
-      publication_type: filters.publication_type || undefined });
+      publication_type: filters.publication_type || undefined, provider });
   }
   function editPending(semantic = false) {
     if (session.pending) setQuestion(session.pending.question);
@@ -169,7 +195,8 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
   }
   const invalidDates = !!filters.date_from && !!filters.date_to && filters.date_from > filters.date_to;
   const terminal = error instanceof ApiError && ["generation_retired", "conversation_not_found", "conversation_generation_mismatch"].includes(error.code ?? "");
-  const editable = error instanceof ApiError && ([409, 422].includes(error.status)) && !terminal;
+  // An unavailable provider saves no turn, so the question can move to another model.
+  const editable = error instanceof ApiError && ([409, 422].includes(error.status) || error.code === "llm_unavailable") && !terminal;
   const canSend = !busy && !loading && !loadError && !session.pending && !invalidDates && cursor === null;
   const bm25 = !!corpus?.manifest?.bm25 || (!!session.conversation_id && filters.mode !== "semantic");
   // Existing conversations keep their pinned generation; new ones use the active corpus.
@@ -219,7 +246,7 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
           {turn.response.citations.length > 0 && <ol className="chat-sources" aria-label="Fuentes de la respuesta">
             {turn.response.citations.map(c => <li key={c.marker} value={c.marker}><button onClick={() => openCitation({ id: c.document_id, generation: turn.response.index_generation })}>{c.title}</button><span>{c.document_type === "patent" ? `Solicitud · ${c.publication_id ?? "EPO OPS"}` : "Publicación científica"} · {c.content_level === "abstract" ? "Resumen disponible" : "Solo título y metadatos"}</span></li>)}
           </ol>}
-          <p className="retrieval-note"><span className="retrieval-mode">Recuperación {turn.response.mode === "semantic" ? "semántica" : turn.response.mode === "lexical" ? "léxica" : "híbrida"}</span> · {turn.request.document_type === "all" ? "Todos los documentos" : turn.request.document_type === "patent" ? "Patentes y solicitudes" : "Publicaciones"}{turn.request.publication_type ? ` · ${typeLabel(turn.request.publication_type)}` : ""}{turn.request.date_from ? ` · Desde ${turn.request.date_from}` : ""}{turn.request.date_to ? ` · Hasta ${turn.request.date_to}` : ""}</p>
+          <p className="retrieval-note"><span className="retrieval-mode">Recuperación {turn.response.mode === "semantic" ? "semántica" : turn.response.mode === "lexical" ? "léxica" : "híbrida"}</span> · {turn.request.document_type === "all" ? "Todos los documentos" : turn.request.document_type === "patent" ? "Patentes y solicitudes" : "Publicaciones"}{turn.request.publication_type ? ` · ${typeLabel(turn.request.publication_type)}` : ""}{turn.request.date_from ? ` · Desde ${turn.request.date_from}` : ""}{turn.request.date_to ? ` · Hasta ${turn.request.date_to}` : ""}{turn.response.model ? ` · Generada ${turn.response.provider ? `${chatProviders[turn.response.provider].by} (${turn.response.model})` : `con ${turn.response.model}`}` : ""}</p>
         </div>
       </article>)}
     </div>
@@ -249,8 +276,16 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
           <label>Hasta<input type="date" value={filters.date_to} onChange={e => setFilters({ ...filters, date_to: e.target.value })} /></label>
         </fieldset>
       </details>
+        <label className="chat-model">Modelo<select value={provider} aria-describedby="chat-model-note"
+          disabled={busy || loading || !!session.pending} onChange={e => choose(e.target.value as ChatProvider)}>
+          {(providers.data?.providers ?? (["gemini", "local"] as const).map(id => ({ id, model: "", available: true }))).map(p =>
+            <option key={p.id} value={p.id}>{chatProviders[p.id].name}{p.model ? ` · ${p.model}` : ""}{p.available ? "" : " (no disponible)"}</option>)}
+        </select></label>
         <div className="chat-send-row"><span className="muted small">{question.length}/1000</span><Button type="submit" variant="contained" endIcon={<Icon name="send" />} disabled={!canSend || !question.trim()}>{busy ? "Preparando respuesta…" : "Enviar pregunta"}</Button></div>
       </div>
+      <p id="chat-model-note" className="chat-model-note">{providerStatus && !providerStatus.available
+        ? `${chatProviders[provider].name} no está disponible: ${providerStatus.reason ?? "el servidor no lo informa."}`
+        : chatProviders[provider].note}</p>
     </form>
     {!turns.length && !busy && <div className="chat-scope" id="chat-help">
       <div><h2><span className="reference-mark">[1]</span> Referencias que puedes revisar</h2><p>Las citas abren la ficha del documento original, con su contenido disponible y procedencia.</p></div>

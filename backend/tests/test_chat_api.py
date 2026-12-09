@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 from app.chat.history import ChatHistoryStore
-from app.chat.llm import GeminiAnswerer
+from app.chat.llm import answerer
 from app.contracts import ChatConfig, LlmAnswer
 from app.core.config import embedding_config
 from app.indexing.publish import publish_generation
@@ -41,15 +41,25 @@ class Answers:
 def chat_env(indexed):  # noqa: F811
     answers = Answers()
     store = ChatHistoryStore(indexed.settings, AsyncQdrantClient(":memory:"))
+    problems = {"google-genai": None, "ollama": "Ollama no responde en el servidor."}
+
+    async def probe(_, options):
+        if isinstance(problems[options.provider], Exception):
+            raise problems[options.provider]
+        return problems[options.provider]
+
     app = create_app(
         indexed.settings,
         Encoder,
         llm_factory=answers,
+        llm_probe=probe,
         history_factory=lambda _: store,
         chat_settings=ChatConfig(default_mode="semantic"),
     )
     with TestClient(app) as api:
-        yield SimpleNamespace(api=api, app=app, answers=answers, store=store, indexed=indexed)
+        yield SimpleNamespace(
+            api=api, app=app, answers=answers, store=store, indexed=indexed, problems=problems
+        )
 
 
 def ask(api, **kwargs):
@@ -127,9 +137,49 @@ def test_conversation_pins_generation_across_publish(chat_env):
     assert len(env.api.get(f"/api/v1/chat/{first['conversation_id']}").json()["turns"]) == 2
 
 
+def test_selected_provider_answers_and_is_recorded(chat_env):
+    env = chat_env
+    used = []
+
+    def factory(_, options):
+        used.append(options.provider)
+        return env.answers
+
+    env.app.state.chat_service.llm_factory = factory
+    key = str(uuid4())
+    local = ask(env.api, request_id=key, provider="local")
+    assert local.status_code == 200, local.text
+    assert (local.json()["provider"], local.json()["model"]) == ("local", "qwen2.5:7b")
+    conflict = ask(env.api, request_id=key, provider="gemini")
+    assert conflict.json()["detail"]["code"] == "request_id_conflict"
+    # A conversation may switch providers; omitting it uses the configured default.
+    followup = ask(env.api, conversation_id=local.json()["conversation_id"]).json()
+    assert (followup["provider"], followup["model"]) == ("gemini", "gemini-3.5-flash-lite")
+    assert followup["turn_index"] == 2 and used == ["ollama", "google-genai"]
+    turns = env.api.get(f"/api/v1/chat/{local.json()['conversation_id']}").json()["turns"]
+    assert [t["request"]["provider"] for t in turns] == ["local", None]
+    assert ask(env.api, provider="otro").status_code == 422
+
+
+def test_providers_report_availability_without_leaks(chat_env, caplog):
+    env = chat_env
+    body = env.api.get("/api/v1/chat/providers").json()
+    assert body["default_provider"] == "gemini"
+    gemini, local = body["providers"]
+    assert (gemini["id"], gemini["available"], gemini["reason"]) == ("gemini", True, None)
+    assert gemini["operation_timeout_seconds"] == 60
+    assert (local["id"], local["model"], local["available"]) == ("local", "qwen2.5:7b", False)
+    assert local["reason"] == "Ollama no responde en el servidor."
+    assert local["operation_timeout_seconds"] == 150
+    env.problems["ollama"] = RuntimeError("synthetic-secret-must-not-appear")
+    response = env.api.get("/api/v1/chat/providers")
+    assert response.json()["providers"][1]["reason"] == "No se pudo comprobar el proveedor."
+    assert "synthetic-secret" not in response.text + caplog.text
+
+
 def test_llm_errors_no_key_and_no_leaked_messages(chat_env, caplog):
     env = chat_env
-    env.app.state.chat_service.llm_factory = GeminiAnswerer
+    env.app.state.chat_service.llm_factory = answerer
     env.app.state.chat_service.settings.gemini_api_key = None
     response = ask(env.api)
     assert response.status_code == 503 and response.json()["detail"]["code"] == "llm_unavailable"
@@ -176,7 +226,7 @@ def test_history_read_write_failures(chat_env, monkeypatch):
 
 def test_provider_timeout_does_not_save(chat_env):
     env = chat_env
-    env.app.state.chat_service.config.timeout_seconds = 0.01
+    env.app.state.chat_service.config.gemini.timeout_seconds = 0.01
 
     async def delayed(*_):
         await asyncio.sleep(0.1)

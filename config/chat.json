@@ -1,12 +1,28 @@
 {
-  "provider": "google-genai",
-  "model": "gemini-3.5-flash-lite",
-  "temperature": null,
-  "max_output_tokens": 2048,
+  "default_provider": "gemini",
+  "gemini": {
+    "provider": "google-genai",
+    "model": "gemini-3.5-flash-lite",
+    "temperature": null,
+    "max_output_tokens": 2048,
+    "max_prompt_chars": 40000,
+    "timeout_seconds": 30,
+    "operation_timeout_seconds": 60
+  },
+  "local": {
+    "provider": "ollama",
+    "model": "qwen2.5:7b",
+    "digest": "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e",
+    "temperature": 0,
+    "max_output_tokens": 1024,
+    "context_window": 12288,
+    "max_prompt_chars": 20000,
+    "timeout_seconds": 120,
+    "operation_timeout_seconds": 150,
+    "keep_alive": "30m",
+    "think": false
+  },
   "top_k": 5,
   "max_history_turns": 4,
-  "max_prompt_chars": 40000,
-  "timeout_seconds": 30,
-  "operation_timeout_seconds": 60,
   "default_mode": "hybrid"
 }

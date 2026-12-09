@@ -75,6 +75,9 @@ footer { display: flex; justify-content: space-between; gap: 16px; border-top: 1
 .chat-filters[open] { flex-basis: 100%; }
 .chat-filters fieldset { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 12px 0; border: 0; padding: 0; min-width: 0; }
 .chat-filters label { min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.chat-model { display: flex; align-items: center; gap: 8px; min-height: 44px; min-width: 0; font-size: 13px; color: var(--muted); }
+.chat-model select { width: auto; max-width: 100%; min-height: 36px; padding: 6px 10px; font-size: 13px; }
+.chat-model-note { margin: 10px 0 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
 .chat-scope { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; margin-top: 32px; padding-top: 26px; border-top: 1px solid var(--line); }
 .chat-scope h2 { font-size: 14px; line-height: 1.5; font-weight: 600; margin: 0 0 10px; }
 .reference-mark { color: var(--action); font-family: var(--reading-font); font-size: 18px; margin-right: 6px; font-weight: 400; }
@@ -606,9 +609,11 @@ dd {
   .chat-compose-controls { gap: 8px; }
   .chat-send-row { gap: 8px; }
   .chat-filters fieldset { grid-template-columns: 1fr 1fr; }
+  .chat-model { width: 100%; }
+  .chat-model select { flex: 1; }
   .chat-scope { grid-template-columns: 1fr; gap: 24px; }
   .chat-question { max-width: 88%; padding: 12px 16px; }
-  input, select { font-size: 16px; }
+  input, select, .chat-model select { font-size: 16px; }
   .search-panel { padding-top: 28px; }
   .search-title { font-size: 30px; }
   .query-row { flex-wrap: wrap; }
