@@ -199,6 +199,16 @@
               }
             }
           },
+          "500": {
+            "description": "internal_error: fallo no previsto",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Dependencia no disponible",
             "content": {
@@ -287,6 +297,16 @@
               }
             }
           },
+          "500": {
+            "description": "internal_error: fallo no previsto",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Dependencia no disponible",
             "content": {
@@ -352,6 +372,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CorpusResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error: fallo no previsto",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -425,6 +455,16 @@
               }
             }
           },
+          "500": {
+            "description": "internal_error: fallo no previsto",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "503": {
             "description": "llm_unavailable, chat_history_unavailable, model_unavailable, corpus_unavailable o dependency_unavailable",
             "content": {
@@ -446,7 +486,7 @@
             }
           },
           "422": {
-            "description": "Validación de entrada o query_not_encodable",
+            "description": "Validación de entrada, query_not_encodable o prompt_budget_exceeded (pregunta y fragmentos superan la entrada del modelo)",
             "content": {
               "application/json": {
                 "schema": {
@@ -473,8 +513,28 @@
               }
             }
           },
+          "429": {
+            "description": "llm_quota_exceeded: cuota o límite de solicitudes del proveedor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "502": {
-            "description": "llm_failed: proveedor, salida estructurada o plazo total",
+            "description": "llm_failed: plazo del proveedor, error del servicio o salida estructurada inválida; no se guardó el turno",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "chat_timeout: plazo total; reintentar el mismo request_id",
             "content": {
               "application/json": {
                 "schema": {
@@ -569,6 +629,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "500": {
+            "description": "internal_error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
             "description": "chat_history_unavailable",
@@ -894,6 +964,16 @@
               "hybrid"
             ],
             "title": "Mode"
+          },
+          "retrieval_query": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetrievalQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "type": "string",
@@ -1806,6 +1886,33 @@
         ],
         "title": "RequestValidationResponse",
         "description": "Errores de validación de entrada emitidos por FastAPI."
+      },
+      "RetrievalQuery": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Text"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "question",
+              "model",
+              "rule"
+            ],
+            "title": "Method"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text",
+          "method"
+        ],
+        "title": "RetrievalQuery",
+        "description": "Consulta con la que se recuperaron los fragmentos de un turno."
       },
       "RunRecord": {
         "properties": {

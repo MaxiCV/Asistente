@@ -33,12 +33,16 @@ function readSession(): Session {
     };
   } catch { return {}; }
 }
+// Provider failures save no turn: the same send can be retried or moved to another model.
+const PROVIDER_ERRORS = ["llm_unavailable", "llm_quota_exceeded", "llm_failed"];
+function providerError(error: Error | null) {
+  return error instanceof ApiError && PROVIDER_ERRORS.includes(error.code ?? "");
+}
 function message(error: Error) {
   if (!(error instanceof ApiError)) return "No se pudo recuperar la conversación. Reintenta.";
-  // The server names the provider and what is missing: key, Ollama or the model.
-  if (error.code === "llm_unavailable") return `${error.message} Puedes editar la pregunta y elegir otro modelo.`;
+  // The server names the provider and the cause: key, Ollama, model, quota, deadline or format.
+  if (providerError(error)) return `${error.message} Puedes editar la pregunta y elegir otro modelo.`;
   return ({
-    llm_failed: "No se pudo completar la respuesta. Puedes reintentar el mismo envío.",
     chat_history_unavailable: "No se pudo confirmar el historial. Reintenta el mismo envío para comprobar si quedó guardado.",
     conversation_not_found: "Esta conversación ya no está disponible. Inicia una nueva.",
     generation_retired: "La colección de esta conversación fue retirada. Inicia una nueva conversación.",
@@ -47,6 +51,17 @@ function message(error: Error) {
     query_not_encodable: "La pregunta supera el límite del buscador local. Acórtala y vuelve a enviarla.",
     request_id_conflict: "El identificador de este envío ya se usó con otros datos. Prepara un nuevo envío.",
   } as Record<string, string>)[error.code ?? ""] ?? error.message;
+}
+
+function filtered(request: ChatRequest) {
+  return request.document_type !== "all" || !!request.publication_type || !!request.date_from || !!request.date_to;
+}
+// Shown only for follow-ups, where retrieval used something other than the question itself.
+function searched(turn: ChatTurn) {
+  const query = turn.response.retrieval_query;
+  if (!query || query.text === turn.request.question) return null;
+  return <p className="retrieval-query">{query.method === "model"
+    ? "Búsqueda reformulada con el historial" : "Búsqueda con la pregunta anterior y la actual"}: «{query.text}»</p>;
 }
 
 export default function Chat({ active, initialCriteria, corpus, openCitation }: {
@@ -188,6 +203,12 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
       date_from: filters.date_from || undefined, date_to: filters.date_to || undefined,
       publication_type: filters.publication_type || undefined, provider });
   }
+  // A send that retrieved nothing under filters: widen them and keep the question to resend.
+  function clearFilters(turn: ChatTurn) {
+    setFilters(current => ({ ...current, document_type: "all", publication_type: "", date_from: "", date_to: "" }));
+    setQuestion(turn.request.question);
+    input.current?.focus();
+  }
   function editPending(semantic = false) {
     if (session.pending) setQuestion(session.pending.question);
     if (semantic) setFilters(current => ({ ...current, mode: "semantic" }));
@@ -195,8 +216,10 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
   }
   const invalidDates = !!filters.date_from && !!filters.date_to && filters.date_from > filters.date_to;
   const terminal = error instanceof ApiError && ["generation_retired", "conversation_not_found", "conversation_generation_mismatch"].includes(error.code ?? "");
-  // An unavailable provider saves no turn, so the question can move to another model.
-  const editable = error instanceof ApiError && ([409, 422].includes(error.status) || error.code === "llm_unavailable") && !terminal;
+  // 409, 422 and provider failures save no turn, so the question can be edited or sent to
+  // another model. Timeouts and history errors may have saved it: only the same send tells.
+  const editable = error instanceof ApiError && ([409, 422].includes(error.status) || providerError(error)) && !terminal;
+  const semanticFix = error instanceof ApiError && error.code === "search_mode_unavailable";
   const canSend = !busy && !loading && !loadError && !session.pending && !invalidDates && cursor === null;
   const bm25 = !!corpus?.manifest?.bm25 || (!!session.conversation_id && filters.mode !== "semantic");
   // Existing conversations keep their pinned generation; new ones use the active corpus.
@@ -242,11 +265,14 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
             <h2 tabIndex={-1} ref={index === turns.length - 1 ? heading : undefined} className="chat-answer-heading">Respuesta {turn.response.turn_index}</h2>
           </div>
           <p className="answer-text">{answer(turn)}</p>
-          <span className={`evidence-badge evidence-${turn.response.evidence_level}`}>{levels[turn.response.evidence_level]}</span>
+          <span className={`evidence-badge evidence-${turn.response.evidence_level}`}>{turn.response.context.length ? levels[turn.response.evidence_level] : "Sin resultados"}</span>
           {turn.response.citations.length > 0 && <ol className="chat-sources" aria-label="Fuentes de la respuesta">
             {turn.response.citations.map(c => <li key={c.marker} value={c.marker}><button onClick={() => openCitation({ id: c.document_id, generation: turn.response.index_generation })}>{c.title}</button><span>{c.document_type === "patent" ? `Solicitud · ${c.publication_id ?? "EPO OPS"}` : "Publicación científica"} · {c.content_level === "abstract" ? "Resumen disponible" : "Solo título y metadatos"}</span></li>)}
           </ol>}
           <p className="retrieval-note"><span className="retrieval-mode">Recuperación {turn.response.mode === "semantic" ? "semántica" : turn.response.mode === "lexical" ? "léxica" : "híbrida"}</span> · {turn.request.document_type === "all" ? "Todos los documentos" : turn.request.document_type === "patent" ? "Patentes y solicitudes" : "Publicaciones"}{turn.request.publication_type ? ` · ${typeLabel(turn.request.publication_type)}` : ""}{turn.request.date_from ? ` · Desde ${turn.request.date_from}` : ""}{turn.request.date_to ? ` · Hasta ${turn.request.date_to}` : ""}{turn.response.model ? ` · Generada ${turn.response.provider ? `${chatProviders[turn.response.provider].by} (${turn.response.model})` : `con ${turn.response.model}`}` : ""}</p>
+          {searched(turn)}
+          {index === turns.length - 1 && !turn.response.context.length && filtered(turn.request) &&
+            <Button className="chat-clear-filters" variant="outlined" disabled={!canSend} onClick={() => clearFilters(turn)}>Quitar filtros</Button>}
         </div>
       </article>)}
     </div>
@@ -254,7 +280,10 @@ export default function Chat({ active, initialCriteria, corpus, openCitation }: 
     {session.pending && !busy && <Alert severity={error ? "error" : "info"}>
       {error ? message(error) : "Hay un envío pendiente de confirmar. Puedes recuperarlo sin duplicar el turno."}
       <p className="pending-question">{session.pending.question}</p>
-      {terminal ? <Button onClick={fresh}>Nueva conversación</Button> : editable ? <Button onClick={() => editPending(error instanceof ApiError && error.code === "search_mode_unavailable")}>{error instanceof ApiError && error.code === "search_mode_unavailable" ? "Usar modo semántico" : "Editar pregunta"}</Button> : <Button onClick={() => void send(session.pending!)}>Reintentar el mismo envío</Button>}
+      {terminal ? <Button onClick={fresh}>Nueva conversación</Button> : <>
+        {editable && <Button onClick={() => editPending(semanticFix)}>{semanticFix ? "Usar modo semántico" : "Editar pregunta"}</Button>}
+        {(!editable || providerError(error)) && <Button onClick={() => void send(session.pending!)}>Reintentar el mismo envío</Button>}
+      </>}
     </Alert>}
     <form className="chat-compose" aria-label="Pregunta al asistente" onSubmit={event => { event.preventDefault(); submit(); }}>
       {invalidDates && <p role="alert" className="field-error">La fecha inicial debe ser anterior o igual a la final.</p>}
