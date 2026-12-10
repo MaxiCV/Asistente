@@ -1,4 +1,5 @@
 # Recovery drill: API has no external route; distinct volumes and access ports.
+# RECOVERY_DIR elige la carpeta restaurada; sin definir, ./data/recovery/restored.
 name: asistente-recovery
 services:
   qdrant:
@@ -17,9 +18,16 @@ services:
       TRANSFORMERS_OFFLINE: "1"
       EMBEDDING_DEVICE: cpu
     volumes:
-      - ./data/recovery/restored/data:/app/data:ro
-      - ./data/recovery/restored/data/maintenance:/app/data/maintenance:rw
-      - ./data/recovery/restored/config:/app/config:ro
+      - ${RECOVERY_DIR:-./data/recovery/restored}/data:/app/data:ro
+      - ${RECOVERY_DIR:-./data/recovery/restored}/data/maintenance:/app/data/maintenance:rw
+      # Solo la configuración ligada al índice restaurado. chat.json y el resto de config/
+      # vienen de la imagen, es decir, de la versión instalada; los respaldos de formato 1
+      # no traen chat.json. Sin la restauración previa, Compose falla en vez de crear una
+      # carpeta en esta ruta.
+      - type: bind
+        source: ${RECOVERY_DIR:-./data/recovery/restored}/config/embedding.json
+        target: /app/config/embedding.json
+        read_only: true
     depends_on:
       - qdrant
   web:
