@@ -93,9 +93,11 @@ docker compose exec ollama ollama pull qwen2.5:7b
 
 `config/chat.json` fija el digest del modelo; si Ollama tiene otra versión de `qwen2.5:7b`, el selector la muestra como no disponible. El 9 de diciembre, en una RX 6600 XT de 8 GB con Vulkan, cada respuesta tardó 11–16 s; la primera carga añadió unos 10 s. Gemini tardó 2–6 s en las mismas seis preguntas. Sin GPU, un modelo de 7B puede superar el plazo de 120 s.
 
-Abrir «Conversación», elegir el modelo, enviar una pregunta y pulsar sus citas para abrir fichas de la misma generación. Si el modelo elegido no está disponible, «Editar pregunta» permite enviarla con el otro. Sin ningún modelo el buscador sigue disponible.
+Abrir «Conversación», elegir el modelo, enviar una pregunta y pulsar sus citas para abrir fichas de la misma generación. Sin ningún modelo el buscador sigue disponible.
 
-La recuperación utiliza la pregunta actual: explicitar el tema en los seguimientos. Los límites de evidencia distinguen resúmenes, metadatos y evidencia insuficiente; las citas comprueban pertenencia al contexto, no fidelidad semántica. Esa evaluación queda para S3.
+Un seguimiento puede omitir el tema, como «¿Y cuáles se probaron en casa?». Antes de buscar, el modelo elegido lo reescribe como consulta autónoma a partir de los turnos recientes. Si falla o no responde en 10 s (Gemini) o 20 s (modelo local), se busca con la consulta anterior seguida de la pregunta actual. La conversación muestra la búsqueda usada cuando difiere de la pregunta. Cada envío aplica sus propios filtros y conserva la generación del primer turno. Reescribir añade una llamada al modelo: con Gemini, una solicitud más de la cuota. Los límites de evidencia distinguen resúmenes, metadatos y evidencia insuficiente; las citas comprueban pertenencia al contexto, no fidelidad semántica. Esa evaluación queda para S3.
+
+Si el modelo elegido no está disponible, agotó su cuota o falló, el mensaje lo indica y «Editar pregunta» permite enviarla con el otro. Si la pregunta y los fragmentos superan el límite de entrada del modelo, hay que editarla o cambiar de modelo. Cuando no se recupera ningún fragmento, el turno lo dice sin llamar al modelo; si había filtros, «Quitar filtros» los limpia y devuelve la pregunta al cuadro. Un error interno no muestra detalles: queda en el registro de la API. Códigos y mensajes: [contratos](docs/contracts/README.md#conversación-e-historial).
 
 La pestaña conserva el identificador de conversación y el envío pendiente en `sessionStorage`; recargar recupera el hilo desde Qdrant. «Reintentar el mismo envío» conserva el ID y evita duplicar un turno guardado. «Nueva conversación» inicia otro hilo, sin borrar el anterior. El respaldo de corpus **no incluye el historial**. No se admite ejecutar varias réplicas de la API en este incremento.
 
@@ -132,6 +134,7 @@ Crear colecciones no publica datos ni cambia los alias. La CLI construye nuevas 
 - [Conector de patentes EPO OPS: primer incremento de SCRUM-16](docs/implementation-scrum-16.md).
 - [BM25, modos y generaciones híbridas de SCRUM-17](docs/implementation-scrum-17.md).
 - [Chat, historial, operación y pruebas de SCRUM-18](docs/implementation-scrum-18.md).
+- [Seguimientos, errores del chat y sus límites en SCRUM-21](docs/implementation-scrum-21.md).
 - [Patentes reales y caso Óscar Rojas/USACH](docs/patent-corpus-2026-11-12.md).
 - [Guion de demo y comandos de respaldo/restauración](docs/demo-local.md).
 
@@ -175,9 +178,9 @@ npm --prefix frontend exec -- playwright install chromium
 npm --prefix frontend run test:e2e
 # Medición HTTP funcional; iniciar una API nueva para medir consultas sin caché previa.
 .\.venv\Scripts\python.exe scripts/check_search.py --output data/checks/search.json
-# Opcional, consume cuota Gemini y guarda turnos reales:
+# Opcional, consume cuota Gemini, guarda turnos reales y escribe docs/evidence/scrum-21-chat-gemini.json:
 .\.venv\Scripts\python.exe scripts/check_chat.py
-# Igual con el modelo local; no consume cuota y escribe docs/evidence/chat-local.json:
+# Igual con el modelo local; no consume cuota y escribe docs/evidence/scrum-21-chat-local.json:
 .\.venv\Scripts\python.exe scripts/check_chat.py --provider local
 ```
 

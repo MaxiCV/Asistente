@@ -98,16 +98,26 @@ GET devuelve hasta `limit` turnos (20 por defecto, máximo 100), ordenados por `
 
 Cada proveedor define su presupuesto de entrada y sus plazos: Gemini, 40.000 caracteres, 30 s de proveedor y 60 s de operación; el modelo local, 20.000 caracteres, 120 s y 150 s. El modelo local fija etiqueta y digest de Ollama, y `context_window` debe cubrir el presupuesto a dos caracteres por token más la salida; con `qwen2.5:7b` se midieron entre 3,4 y 3,7. Antes de generar, el adaptador comprueba en Ollama el modelo y su digest. El navegador espera 15 s más que la operación del modelo elegido. Estos plazos son independientes del timeout de búsqueda.
 
+En un seguimiento, el modelo elegido reescribe la pregunta como consulta autónoma antes de recuperar. Recibe la pregunta y hasta `max_history_turns` pares recientes; de los turnos respondidos, la respuesta sin marcadores y recortada a 500 caracteres. Devuelve `{query}` con salida estructurada en `rewrite_timeout_seconds`: 10 s en Gemini y 20 s en el modelo local. Si falla, vence el plazo o la consulta queda vacía o supera 400 caracteres, se aplica una regla determinista: la consulta del turno anterior, recortada a 300 caracteres, seguida de la pregunta actual. `ChatResponse.retrieval_query` registra `text` y `method` (`question`, `model` o `rule`). El campo es opcional, de modo que los turnos guardados antes siguen validando. La recuperación usa esa consulta, los filtros del envío actual y la generación del primer turno. El prompt de respuesta recibe la pregunta original y, si difiere, `retrieval_query`. Con `max_history_turns` en 0 no hay reescritura.
+
+Si la reescritura falló por cuota o porque el proveedor no está disponible y hay fragmentos, la API devuelve ese error sin volver a llamarlo. Un turno sin fragmentos se guarda sin invocar al modelo, con evidencia insuficiente. Su respuesta sugiere ampliar los filtros activos, otras palabras en modo léxico u otra formulación.
+
+Los errores del proveedor, del presupuesto de entrada y del recuperador no guardan turno: el mismo `request_id` puede reintentarse. Tras `chat_timeout` o un fallo de escritura del historial, reintentar el mismo envío devuelve el turno si llegó a guardarse. Ni la respuesta ni el log incluyen el mensaje del proveedor, que puede repetir datos de la solicitud: el log registra el tipo de excepción y el código HTTP.
+
 | HTTP / código | Situación |
 | --- | --- |
 | 404 `conversation_not_found` | Hilo inexistente |
 | 409 `request_id_conflict`, `conversation_generation_mismatch` | Clave reutilizada con otro cuerpo o cambio de generación del hilo |
 | 409 `generation_retired`, `search_mode_unavailable` | Generación ausente/no publicada o modo sin BM25 |
 | 422 `query_not_encodable` | Presupuesto de tokens excedido; otras validaciones usan `RequestValidationResponse` de FastAPI |
-| 503 `llm_unavailable` | Clave Gemini ausente, Ollama detenido, modelo local sin descargar o con otro digest |
-| 502 `llm_failed` | Timeout, rechazo remoto o respuesta estructurada inválida |
+| 422 `prompt_budget_exceeded` | La pregunta y los fragmentos superan `max_prompt_chars` del modelo elegido; el mensaje sugiere el otro si admite más texto |
+| 429 `llm_quota_exceeded` | El proveedor rechazó la solicitud por cuota o límite de frecuencia; el mensaje sugiere esperar o elegir el otro modelo |
+| 503 `llm_unavailable` | Clave Gemini ausente o rechazada, modelo no ofrecido, Ollama detenido o inalcanzable, modelo local sin descargar o con otro digest |
+| 502 `llm_failed` | Plazo del proveedor vencido, respuesta con formato inválido u otro fallo remoto |
+| 504 `chat_timeout` | Plazo de la operación vencido; reintentar el mismo envío |
 | 503 `chat_history_unavailable` | Lectura, escritura o integridad de historial fallida |
 | 503 `model_unavailable`, `corpus_unavailable`, `dependency_unavailable` | Fallo del recuperador, sin convertirlo en contexto vacío |
+| 500 `internal_error` | Defecto no previsto en el chat, el historial o la lectura del corpus; la traza va al log de la API, no a la respuesta |
 
 OpenAPI documenta ambos formatos de 422. `/ready.chat` es un indicador local de clave Gemini configurada fuera de `checks`: no consulta Gemini y no cambia la disponibilidad del buscador. `/chat/providers` comprueba cada modelo: la clave de Gemini y, en Ollama, el servidor, el modelo y su digest, con un límite de 3 s y sin generar texto. Cuando un modelo no está disponible, `reason` explica por qué sin incluir detalles internos. Configuración, datos enviados al proveedor y límites operativos: [SCRUM-18](../implementation-scrum-18.md).
 

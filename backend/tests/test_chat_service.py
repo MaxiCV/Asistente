@@ -191,7 +191,7 @@ def test_operation_deadline_cancels_without_persistence():
         try:
             with pytest.raises(ChatError) as failed:
                 await service.answer(ChatRequest(request_id=uuid4(), question="Pregunta"))
-            assert failed.value.code == "llm_failed"
+            assert failed.value.code == "chat_timeout"
             assert not await store.client.collection_exists(settings.chat_collection)
             assert not service.locks.entries
         finally:

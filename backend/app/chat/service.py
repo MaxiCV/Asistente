@@ -1,21 +1,28 @@
 import asyncio
+import logging
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import UUID, uuid5
 
 from app.chat.errors import ChatError
+from app.chat.followup import clean_query, make_query_prompt, rule_query
 from app.chat.history import TurnLocks, request_hash
-from app.chat.llm import NAMES
-from app.chat.prompt import INSUFFICIENT, MARKER, make_prompt
+from app.chat.llm import NAMES, failure_label, other_name, provider_failure
+from app.chat.prompt import INSUFFICIENT, MARKER, PromptTooLarge, make_prompt, no_results
 from app.contracts import (
     ChatResponse,
     ChatTurn,
     Citation,
     ContextPassage,
     LlmAnswer,
+    RetrievalQuery,
     citation_markers,
 )
 
 CONVERSATION_NAMESPACE = UUID("104a4d3e-049c-4cd1-bf39-7a94874b7650")
+# A rewrite that failed with these errors means the answer would fail the same way.
+BLOCKING_FAILURES = {"llm_unavailable", "llm_quota_exceeded"}
+logger = logging.getLogger(__name__)
 
 
 def validated_answer(raw, passages):
@@ -86,11 +93,104 @@ class ChatService:
                     async with self.locks.hold(("conversation", conversation)):
                         return await self._answer(request, conversation, selected, options)
         except TimeoutError:
+            # The deadline may expire while the turn is being saved: only the same
+            # request_id can tell whether it was stored.
             raise ChatError(
-                502,
-                "llm_failed",
-                "La operación excedió el tiempo disponible. Reintenta el mismo envío.",
+                504,
+                "chat_timeout",
+                f"La operación superó el plazo de {options.operation_timeout_seconds:g} s. "
+                "Reintenta el mismo envío: si la respuesta llegó a guardarse, se recupera "
+                "sin generarla otra vez.",
             ) from None
+
+    @asynccontextmanager
+    async def provider(self, options):
+        name = NAMES[options.provider]
+        try:
+            provider = self.llm_factory(self.settings, options)
+        except ChatError:
+            raise
+        except Exception as exc:
+            logger.warning("No se pudo iniciar %s: %s", options.provider, failure_label(exc))
+            raise ChatError(503, "llm_unavailable", f"No se pudo iniciar {name}.") from None
+        try:
+            yield provider
+        finally:
+            try:
+                await provider.aclose()
+            except Exception as exc:
+                logger.warning("No se pudo cerrar %s: %s", options.provider, failure_label(exc))
+                raise ChatError(
+                    502, "llm_failed", f"No se pudo cerrar la operación con {name}."
+                ) from None
+
+    async def retrieval_query(self, request, history, options):
+        """Standalone query for a follow-up, plus the provider error that prevented it."""
+        if not history or not self.config.max_history_turns:
+            return RetrievalQuery(text=request.question, method="question"), None
+        prompt, data = make_query_prompt(
+            request.question,
+            history,
+            max_history_turns=self.config.max_history_turns,
+            max_prompt_chars=options.max_prompt_chars,
+        )
+        try:
+            async with self.provider(options) as provider:
+                async with asyncio.timeout(options.rewrite_timeout_seconds):
+                    text = await provider.query(prompt, data)
+            return RetrievalQuery(text=clean_query(text), method="model"), None
+        except Exception as exc:
+            failure = provider_failure(exc, options)
+            logger.warning(
+                "Reformulación con %s fallida, se usa la regla: %s (%s)",
+                options.provider,
+                failure.code,
+                failure_label(exc),
+            )
+            return RetrievalQuery(
+                text=rule_query(request.question, history), method="rule"
+            ), failure
+
+    async def generate(self, request, query, passages, history, options):
+        name = NAMES[options.provider]
+        try:
+            prompt, evidence = make_prompt(
+                request.question,
+                passages,
+                history,
+                max_history_turns=self.config.max_history_turns,
+                max_prompt_chars=options.max_prompt_chars,
+                retrieval_query=query.text,
+            )
+        except PromptTooLarge:
+            limit = f"{options.max_prompt_chars:,}".replace(",", ".")
+            other = next(
+                o for o in (self.config.gemini, self.config.local) if o.provider != options.provider
+            )
+            advice = (
+                f" o elige {other_name(options)}, que admite más texto"
+                if other.max_prompt_chars > options.max_prompt_chars
+                else ""
+            )
+            raise ChatError(
+                422,
+                "prompt_budget_exceeded",
+                f"La pregunta y los fragmentos recuperados superan el límite de entrada de "
+                f"{name} ({limit} caracteres). Acorta la pregunta{advice}.",
+            ) from None
+        try:
+            async with self.provider(options) as provider:
+                async with asyncio.timeout(options.timeout_seconds):
+                    return await provider.answer(prompt, evidence)
+        except Exception as exc:
+            failure = provider_failure(exc, options)
+            logger.warning(
+                "Respuesta con %s fallida: %s (%s)",
+                options.provider,
+                failure.code,
+                failure_label(exc),
+            )
+            raise failure from None
 
     async def _answer(self, request, conversation, selected, options):
         history = await self.history.read(
@@ -108,49 +208,21 @@ class ChatService:
                 "conversation_generation_mismatch",
                 "La conversación conserva su versión del corpus. Inicia una nueva para cambiarla.",
             )
-        params = request.retrieval(self.config.default_mode)
+        query, failure = await self.retrieval_query(request, history, options)
+        # The generation stays pinned by the first turn; filters and mode come from this send.
+        params = request.retrieval(self.config.default_mode, query.text)
         params.index_generation = generation
         # Only this read-only corpus work runs in a thread. After cancellation it cannot
         # call the provider or persist a turn; the surrounding reader closes its client.
         pinned, passages = await asyncio.to_thread(self.retrieve, params, self.config.top_k)
-        answer, citations, level, reason = INSUFFICIENT, [], "none", None
+        answer, citations, level, reason = no_results(params), [], "none", None
         model = used = None
         if passages:
-            name = NAMES[options.provider]
-            try:
-                provider = self.llm_factory(self.settings, options)
-            except ChatError:
-                raise
-            except Exception:
-                raise ChatError(503, "llm_unavailable", f"No se pudo iniciar {name}.") from None
-            try:
-                prompt, evidence = make_prompt(
-                    request.question,
-                    passages,
-                    history,
-                    max_history_turns=self.config.max_history_turns,
-                    max_prompt_chars=options.max_prompt_chars,
-                )
-                async with asyncio.timeout(options.timeout_seconds):
-                    raw = await provider.answer(prompt, evidence)
-                model, used = options.model, selected
-                answer, citations, level, reason = validated_answer(raw, passages)
-            except ChatError:
-                raise
-            except Exception:
-                raise ChatError(
-                    502,
-                    "llm_failed",
-                    f"{name[:1].upper()}{name[1:]} no pudo generar una respuesta válida. "
-                    "Reintenta el mismo envío.",
-                ) from None
-            finally:
-                try:
-                    await provider.aclose()
-                except Exception:
-                    raise ChatError(
-                        502, "llm_failed", f"No se pudo cerrar la operación con {name}."
-                    ) from None
+            if failure and failure.code in BLOCKING_FAILURES:
+                raise failure
+            raw = await self.generate(request, query, passages, history, options)
+            model, used = options.model, selected
+            answer, citations, level, reason = validated_answer(raw, passages)
         cited = {c.marker for c in citations}
         response = ChatResponse(
             conversation_id=conversation,
@@ -158,6 +230,7 @@ class ChatService:
             turn_index=history[-1].response.turn_index + 1 if history else 1,
             index_generation=pinned.generation_id,
             mode=params.mode,
+            retrieval_query=query,
             status="answered" if citations else "insufficient_evidence",
             evidence_level=level,
             answer=answer,

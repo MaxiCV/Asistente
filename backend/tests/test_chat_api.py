@@ -1,16 +1,18 @@
 import asyncio
 import json
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from app.chat.history import ChatHistoryStore
-from app.chat.llm import answerer
+from app.chat.llm import GeminiAnswerer, answerer
 from app.contracts import ChatConfig, LlmAnswer
-from app.core.config import embedding_config
+from app.core.config import Settings, embedding_config
 from app.indexing.publish import publish_generation
 from app.main import create_app
 from fastapi.testclient import TestClient
+from google.genai import types
 from qdrant_client import AsyncQdrantClient
 from test_hybrid import hybrid_index  # noqa: F401
 from test_search_flow import Encoder, indexed  # noqa: F401
@@ -23,9 +25,14 @@ class Answers:
             status="answered", answer="El resumen describe detección [1].", cited_sources=[1]
         )
         self.error = None
+        self.queries, self.query_result = [], "sensores para detectar caídas probados en el hogar"
 
     def __call__(self, *_):
         return self
+
+    async def query(self, prompt, data):
+        self.queries.append(json.loads(data))
+        return self.query_result
 
     async def answer(self, prompt, evidence):
         self.calls.append(json.loads(evidence))
@@ -92,7 +99,9 @@ def test_chat_roundtrip_idempotency_and_pagination(chat_env):
     assert later["turns"][0]["response"] == second and later["next_cursor"] is None
     env.app.state.encoder = None
     assert env.api.get(f"/api/v1/chat/{first['conversation_id']}").status_code == 200
-    assert env.answers.closed == 2
+    # One provider per operation: first answer, then the follow-up's rewrite and answer.
+    assert env.answers.closed == 3
+    assert second["retrieval_query"] == {"text": env.answers.query_result, "method": "model"}
 
 
 def test_empty_context_does_not_initialize_provider(chat_env):
@@ -155,7 +164,8 @@ def test_selected_provider_answers_and_is_recorded(chat_env):
     # A conversation may switch providers; omitting it uses the configured default.
     followup = ask(env.api, conversation_id=local.json()["conversation_id"]).json()
     assert (followup["provider"], followup["model"]) == ("gemini", "gemini-3.5-flash-lite")
-    assert followup["turn_index"] == 2 and used == ["ollama", "google-genai"]
+    # The follow-up rewrites its query and answers with the same selected provider.
+    assert followup["turn_index"] == 2 and used == ["ollama", "google-genai", "google-genai"]
     turns = env.api.get(f"/api/v1/chat/{local.json()['conversation_id']}").json()["turns"]
     assert [t["request"]["provider"] for t in turns] == ["local", None]
     assert ask(env.api, provider="otro").status_code == 422
@@ -236,6 +246,112 @@ def test_provider_timeout_does_not_save(chat_env):
     response = ask(env.api)
     assert response.status_code == 502
     assert not env.store.client._client.collections
+
+
+def test_conversation_flow_keeps_topic_generation_and_new_filters(chat_env):
+    """SCRUM-21 closure: a follow-up searches the previous topic under the new filters."""
+    env = chat_env
+    first = ask(env.api, question="¿Qué sensores detectan caídas?").json()
+    assert first["retrieval_query"] == {
+        "text": "¿Qué sensores detectan caídas?",
+        "method": "question",
+    }
+    response = ask(
+        env.api,
+        question="¿Y cuáles se probaron en casa?",
+        conversation_id=first["conversation_id"],
+        date_from="2024-01-01",
+    )
+    assert response.status_code == 200, response.text
+    followup = response.json()
+    assert followup["retrieval_query"] == {"text": env.answers.query_result, "method": "model"}
+    assert env.answers.queries[-1]["history"][0]["question"] == "¿Qué sensores detectan caídas?"
+    assert followup["index_generation"] == first["index_generation"]
+    # Only the 2024 review meets the new date filter.
+    assert [p["document_id"] for p in followup["context"]] == [str(UUID(int=2))]
+    assert (followup["turn_index"], followup["status"]) == (2, "answered")
+    empty = ask(
+        env.api,
+        question="¿Y en patentes?",
+        conversation_id=first["conversation_id"],
+        document_type="patent",
+    ).json()
+    assert (empty["status"], empty["context"], empty["model"]) == (
+        "insufficient_evidence",
+        [],
+        None,
+    )
+    assert "Amplía o quita los filtros" in empty["answer"] and empty["turn_index"] == 3
+    turns = env.api.get(f"/api/v1/chat/{first['conversation_id']}").json()["turns"]
+    assert [t["response"]["retrieval_query"]["method"] for t in turns] == [
+        "question",
+        "model",
+        "model",
+    ]
+
+
+def test_provider_quota_reaches_the_client_and_the_same_send_can_be_retried(chat_env):
+    env = chat_env
+    quota = {"exhausted": True}
+
+    async def gemini(request):
+        if quota["exhausted"]:
+            error = {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "synthetic detail"}
+            return httpx.Response(429, json={"error": error})
+        text = json.dumps({"status": "answered", "answer": "Resumen [1]", "cited_sources": [1]})
+        part = {"content": {"role": "model", "parts": [{"text": text}]}, "finishReason": "STOP"}
+        return httpx.Response(200, json={"candidates": [part]})
+
+    def factory(_, options):
+        return GeminiAnswerer(
+            Settings(_env_file=None, GEMINI_API_KEY="synthetic-key"),
+            options,
+            http_options={
+                "httpx_async_client": httpx.AsyncClient(transport=httpx.MockTransport(gemini)),
+                "timeout": 30000,
+                "retry_options": types.HttpRetryOptions(attempts=1),
+            },
+        )
+
+    env.app.state.chat_service.llm_factory = factory
+    key = str(uuid4())
+    response = ask(env.api, request_id=key)
+    assert response.status_code == 429
+    detail = response.json()["detail"]
+    assert detail["code"] == "llm_quota_exceeded" and "elige el modelo local" in detail["message"]
+    assert "synthetic" not in response.text
+    assert not env.store.client._client.collections  # An error saves no turn.
+    quota["exhausted"] = False
+    retried = ask(env.api, request_id=key)
+    assert retried.status_code == 200 and retried.json()["turn_id"] == key
+
+
+def test_internal_errors_are_logged_without_exposing_traces(chat_env, monkeypatch, caplog):
+    secret = KeyError("synthetic-internal-detail")
+
+    def broken(*_):
+        raise secret
+
+    monkeypatch.setattr("app.chat.service.validated_answer", broken)
+    response = ask(chat_env.api)
+    assert response.status_code == 500
+    assert response.json()["detail"]["code"] == "internal_error"
+    assert "synthetic" not in response.text and "Traceback" not in response.text
+    logged = [r for r in caplog.records if r.getMessage() == "Error interno en el chat"]
+    assert logged and logged[0].exc_info[1] is secret
+    monkeypatch.setattr("app.main.search_documents", broken)
+    search = chat_env.api.get("/api/v1/documents", params={"q": "fall"})
+    assert search.status_code == 500 and search.json()["detail"]["code"] == "internal_error"
+    assert any(r.getMessage() == "Error interno al leer el corpus" for r in caplog.records)
+
+    def offline(*_):
+        raise ConnectionError("synthetic outage")
+
+    # Connection failures keep their 503: the dependency is down, not the code.
+    monkeypatch.setattr("app.main.search_documents", offline)
+    search = chat_env.api.get("/api/v1/documents", params={"q": "fall"})
+    assert search.status_code == 503
+    assert search.json()["detail"]["code"] == "dependency_unavailable"
 
 
 @pytest.mark.integration

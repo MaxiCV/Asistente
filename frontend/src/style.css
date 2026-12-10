@@ -102,6 +102,8 @@ footer { display: flex; justify-content: space-between; gap: 16px; border-top: 1
 .chat-sources span { display: block; color: var(--muted); font-size: 12px; }
 .retrieval-note { margin: 16px 0 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
 .retrieval-mode { color: color-mix(in srgb, var(--ink), var(--action) 50%); font-weight: 500; }
+.retrieval-query { margin: 6px 0 0; color: var(--muted); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.chat-clear-filters { margin-top: 14px; }
 .pending-question { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
 .chat-loading { margin-top: 24px; color: var(--muted); font-size: 14px; }
 .search-panel { padding: 36px 0 12px; }

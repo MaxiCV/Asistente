@@ -5,8 +5,10 @@ from time import perf_counter
 from typing import Annotated, get_args
 from uuid import UUID
 
+import httpx
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
+from qdrant_client.http.exceptions import ApiException
 
 from app.catalog.generations import (
     GenerationRetired,
@@ -47,6 +49,8 @@ from app.search.service import (
 )
 
 logger = logging.getLogger(__name__)
+# Qdrant unreachable, slow or answering with an error status; anything else is a defect.
+DEPENDENCY_ERRORS = (ApiException, httpx.HTTPError, OSError)
 
 
 def create_app(
@@ -99,6 +103,25 @@ def create_app(
     def error(status, code, message):
         return HTTPException(status_code=status, detail={"code": code, "message": message})
 
+    def internal_error():
+        # The traceback stays in the server log; the client gets a stable code.
+        return error(
+            500,
+            "internal_error",
+            "Ocurrió un error interno en el servidor. Reintenta; si persiste, revisa el "
+            "registro de la API.",
+        )
+
+    @contextmanager
+    def guarded(operation):
+        try:
+            yield
+        except (ChatError, HTTPException):
+            raise
+        except Exception:
+            logger.exception("Error interno en %s", operation)
+            raise internal_error() from None
+
     @api.exception_handler(ChatError)
     async def chat_error_handler(_, exc):
         return JSONResponse(
@@ -128,13 +151,16 @@ def create_app(
                 "La colección no está disponible o no es compatible con el modelo. "
                 "Reintenta después del mantenimiento.",
             ) from None
-        except Exception as exc:
+        except DEPENDENCY_ERRORS as exc:
             logger.warning("Lectura del corpus fallida: %s", type(exc).__name__)
             raise error(
                 503,
                 "dependency_unavailable",
                 "No hay conexión con la colección. Comprueba el servicio local y reintenta.",
             ) from None
+        except Exception:
+            logger.exception("Error interno al leer el corpus")
+            raise internal_error() from None
 
     @api.get("/api/v1/health", tags=["Disponibilidad"])
     def health():
@@ -166,6 +192,7 @@ def create_app(
         )
 
     unavailable = {
+        500: {"model": ErrorResponse, "description": "internal_error: fallo no previsto"},
         503: {"model": ErrorResponse, "description": "Dependencia no disponible"},
         409: {
             "model": ErrorResponse,
@@ -279,19 +306,34 @@ def create_app(
                 "description": "generation_retired, search_mode_unavailable, "
                 "conversation_generation_mismatch o request_id_conflict",
             },
+            422: {
+                "model": ErrorResponse | RequestValidationResponse,
+                "description": "Validación de entrada, query_not_encodable o "
+                "prompt_budget_exceeded (pregunta y fragmentos superan la entrada del modelo)",
+            },
+            429: {
+                "model": ErrorResponse,
+                "description": "llm_quota_exceeded: cuota o límite de solicitudes del proveedor",
+            },
             502: {
                 "model": ErrorResponse,
-                "description": "llm_failed: proveedor, salida estructurada o plazo total",
+                "description": "llm_failed: plazo del proveedor, error del servicio o salida "
+                "estructurada inválida; no se guardó el turno",
             },
             503: {
                 "model": ErrorResponse,
                 "description": "llm_unavailable, chat_history_unavailable, model_unavailable, "
                 "corpus_unavailable o dependency_unavailable",
             },
+            504: {
+                "model": ErrorResponse,
+                "description": "chat_timeout: plazo total; reintentar el mismo request_id",
+            },
         },
     )
     async def chat(request: ChatRequest):
-        return await api.state.chat_service.answer(request)
+        with guarded("el chat"):
+            return await api.state.chat_service.answer(request)
 
     async def probe(name):
         try:
@@ -325,6 +367,7 @@ def create_app(
         tags=["Conversación"],
         responses={
             404: {"model": ErrorResponse},
+            500: {"model": ErrorResponse, "description": "internal_error"},
             503: {"model": ErrorResponse, "description": "chat_history_unavailable"},
         },
     )
@@ -333,7 +376,8 @@ def create_app(
         after: Annotated[int, Query(ge=0)] = 0,
         limit: Annotated[int, Query(ge=1, le=100)] = 20,
     ):
-        return await api.state.chat_history.conversation(conversation_id, after, limit)
+        with guarded("el historial"):
+            return await api.state.chat_history.conversation(conversation_id, after, limit)
 
     return api
 

@@ -171,6 +171,119 @@ test("envía y reintenta sin crypto.randomUUID, como en HTTP público", async ({
   expect(bodies[1]).toEqual(bodies[0]);
 });
 
+const standalone = "sensores para detectar caídas probados en el hogar";
+test("un seguimiento muestra su consulta de búsqueda y aplica el filtro nuevo", async ({ page }) => {
+  await setup(page);
+  const bodies: any[] = [];
+  await page.route("**/api/v1/chat", async route => {
+    const body = route.request().postDataJSON(); bodies.push(body);
+    const queries = [{ text: body.question, method: "question" }, { text: standalone, method: "model" },
+      { text: `${standalone} ¿Y en revisiones?`, method: "rule" }];
+    await route.fulfill({ json: { ...response(body, bodies.length), retrieval_query: queries[bodies.length - 1] } });
+  });
+  await page.goto("/");
+  const chat = page.getByRole("form", { name: "Pregunta al asistente" });
+  await chat.getByLabel("Tu pregunta", { exact: true }).fill("¿Qué sensores detectan caídas en el hogar?");
+  await chat.getByRole("button", { name: "Enviar pregunta" }).click();
+  await expect(page.getByRole("heading", { name: "Respuesta 1", exact: true })).toBeVisible();
+  // The first question is searched as written: nothing extra to show.
+  await expect(page.locator(".retrieval-query")).toHaveCount(0);
+  await chat.getByText("Modo y filtros de la próxima pregunta", { exact: true }).click();
+  await chat.getByRole("combobox", { name: "Documentos", exact: true }).selectOption("publication");
+  await chat.getByLabel("Tu pregunta", { exact: true }).fill("¿Y cuáles se probaron en casa?");
+  await chat.getByRole("button", { name: "Enviar pregunta" }).click();
+  await expect(page.getByText(`Búsqueda reformulada con el historial: «${standalone}»`, { exact: true })).toBeVisible();
+  expect(bodies[1]).toMatchObject({ conversation_id: conversationId, index_generation: generation, document_type: "publication" });
+  await chat.getByLabel("Tu pregunta", { exact: true }).fill("¿Y en revisiones?");
+  await chat.getByRole("button", { name: "Enviar pregunta" }).click();
+  await expect(page.getByText(`Búsqueda con la pregunta anterior y la actual: «${standalone} ¿Y en revisiones?»`, { exact: true })).toBeVisible();
+});
+
+test("sin resultados con filtros sugiere ampliarlos y permite quitarlos", async ({ page }) => {
+  await setup(page);
+  const empty = "No se recuperaron fragmentos con los filtros activos. Amplía o quita los filtros de tipo, subtipo o fecha y vuelve a preguntar.";
+  await page.route("**/api/v1/chat", async route => {
+    const body = route.request().postDataJSON();
+    await route.fulfill({ json: { ...response(body), status: "insufficient_evidence", evidence_level: "none",
+      answer: empty, citations: [], context: [], model: null, provider: null,
+      retrieval_query: { text: body.question, method: "question" } } });
+  });
+  await page.goto("/");
+  const chat = page.getByRole("form", { name: "Pregunta al asistente" });
+  await chat.getByText("Modo y filtros de la próxima pregunta", { exact: true }).click();
+  await chat.getByRole("combobox", { name: "Documentos", exact: true }).selectOption("patent");
+  await chat.getByLabel("Desde", { exact: true }).fill("2026-12-01");
+  await chat.getByLabel("Tu pregunta", { exact: true }).fill("¿Qué patentes recientes hay?");
+  await chat.getByRole("button", { name: "Enviar pregunta" }).click();
+  await expect(page.getByText(empty, { exact: true })).toBeVisible();
+  await expect(page.getByText("Sin resultados", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Quitar filtros", exact: true }).click();
+  await expect(chat.getByRole("combobox", { name: "Documentos", exact: true })).toHaveValue("all");
+  await expect(chat.getByLabel("Desde", { exact: true })).toHaveValue("");
+  await expect(chat.getByLabel("Tu pregunta", { exact: true })).toHaveValue("¿Qué patentes recientes hay?");
+  await expect(chat.getByLabel("Tu pregunta", { exact: true })).toBeFocused();
+});
+
+test("con la cuota agotada se puede reintentar o pasar la pregunta al otro modelo", async ({ page }) => {
+  await setup(page);
+  const quota = "Gemini alcanzó su cuota o su límite de solicitudes. Espera unos minutos o elige el modelo local.";
+  const bodies: any[] = [];
+  await page.route("**/api/v1/chat", async route => {
+    const body = route.request().postDataJSON(); bodies.push(body);
+    if (body.provider === "gemini")
+      await route.fulfill({ status: 429, json: { detail: { code: "llm_quota_exceeded", message: quota } } });
+    else await route.fulfill({ json: response(body) });
+  });
+  await page.goto("/");
+  await page.getByLabel("Tu pregunta", { exact: true }).fill("¿Qué sensores se usan?");
+  await page.getByRole("button", { name: "Enviar pregunta" }).click();
+  await expect(page.getByText(`${quota} Puedes editar la pregunta y elegir otro modelo.`)).toBeVisible();
+  await page.getByRole("button", { name: "Reintentar el mismo envío" }).click();
+  await expect(page.getByText(`${quota} Puedes editar la pregunta y elegir otro modelo.`)).toBeVisible();
+  expect(bodies[1]).toEqual(bodies[0]);
+  await page.getByRole("button", { name: "Editar pregunta" }).click();
+  await page.getByRole("combobox", { name: "Modelo", exact: true }).selectOption("local");
+  await page.getByRole("button", { name: "Enviar pregunta" }).click();
+  await expect(page.getByText("Generada con el modelo local (qwen2.5:7b)", { exact: false })).toBeVisible();
+  expect(bodies.map(b => b.provider)).toEqual(["gemini", "gemini", "local"]);
+  expect(bodies[2].request_id).not.toBe(bodies[0].request_id);
+});
+
+test("presupuesto excedido pide editar; plazo total y error interno, reintentar", async ({ page }) => {
+  await setup(page);
+  const budget = "La pregunta y los fragmentos recuperados superan el límite de entrada del modelo local (20.000 caracteres). Acorta la pregunta o elige Gemini, que admite más texto.";
+  const timeout = "La operación superó el plazo de 60 s. Reintenta el mismo envío: si la respuesta llegó a guardarse, se recupera sin generarla otra vez.";
+  const internal = "Ocurrió un error interno en el servidor. Reintenta; si persiste, revisa el registro de la API.";
+  const bodies: any[] = [];
+  await page.route("**/api/v1/chat", async route => {
+    const body = route.request().postDataJSON(); bodies.push(body);
+    const replies = [
+      { status: 422, json: { detail: { code: "prompt_budget_exceeded", message: budget } } },
+      { status: 504, json: { detail: { code: "chat_timeout", message: timeout } } },
+      { status: 500, json: { detail: { code: "internal_error", message: internal } } },
+    ];
+    await route.fulfill(replies[bodies.length - 1] ?? { json: response(body) });
+  });
+  await page.goto("/");
+  await page.getByLabel("Tu pregunta", { exact: true }).fill("¿Qué sensores se usan?");
+  await page.getByRole("button", { name: "Enviar pregunta" }).click();
+  await expect(page.getByText(budget)).toBeVisible();
+  // Nothing was saved and repeating it would fail the same way: only editing helps.
+  await expect(page.getByRole("button", { name: "Reintentar el mismo envío" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Editar pregunta" }).click();
+  await page.getByLabel("Tu pregunta", { exact: true }).fill("¿Qué sensores?");
+  await page.getByRole("button", { name: "Enviar pregunta" }).click();
+  await expect(page.getByText(timeout)).toBeVisible();
+  // The turn may have been saved: only the same send can confirm it.
+  await expect(page.getByRole("button", { name: "Editar pregunta" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Reintentar el mismo envío" }).click();
+  await expect(page.getByText(internal)).toBeVisible();
+  await page.getByRole("button", { name: "Reintentar el mismo envío" }).click();
+  await expect(page.getByRole("heading", { name: "Respuesta 1", exact: true })).toBeVisible();
+  expect(bodies[1].request_id).not.toBe(bodies[0].request_id);
+  expect(bodies[2]).toEqual(bodies[1]); expect(bodies[3]).toEqual(bodies[1]);
+});
+
 test("inicia en modo semántico cuando el corpus no tiene BM25", async ({ page }) => {
   await setup(page, false);
   const bodies: any[] = [];
