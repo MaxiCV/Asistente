@@ -21,7 +21,7 @@ Esperar `status: ready` antes del recorrido. La salud del proceso no sustituye e
 5. Usar fecha inicial `2099-01-01`: mostrar el estado vacío. Agregar fecha final `2020-01-01`: mostrar el error de intervalo. Limpiar filtros.
 6. Explicar que los documentos sin resumen se recuperan solo por título. No se usa texto completo ni se genera todavía una respuesta.
 
-Las consultas demuestran funcionamiento, no relevancia validada. RAGAS, juicios de relevancia y comparación de recuperadores quedan en Sprint 3. BM25/híbrida y chat siguen en Sprint 2.
+Las consultas demuestran funcionamiento, no relevancia validada. RAGAS, juicios de relevancia y comparación de recuperadores corresponden a SCRUM-22. Este recorrido es el del Sprint 1: no incluye patentes, BM25, búsqueda híbrida ni chat, disponibles desde el Sprint 2.
 
 ## Crear respaldo comprobado
 
@@ -111,7 +111,7 @@ Esta API lee `GEMINI_API_KEY` de `.env` y `config/` del repositorio, y usa el Ol
 .\.venv\Scripts\python.exe scripts/check_chat.py --url http://127.0.0.1:8001/api/v1 --provider gemini --output docs/evidence/scrum-27-chat.json
 ```
 
-El informe debe terminar con `passed: true`. Eso significa que las citas pertenecen al contexto, que la pregunta sobre WAND cita `US.2016189026.A1`, que la pregunta fuera de dominio termina en evidencia insuficiente y que la generación activa no cambia. Para el modelo local, repetir con `--provider local --output docs/evidence/scrum-27-chat-local.json`. Al terminar, detener Uvicorn con Ctrl+C y quitar las variables en su ventana:
+El informe debe terminar con `passed: true`: todos los casos son válidos y la generación activa no cambia. Entre otras comprobaciones, las citas pertenecen al contexto, la pregunta sobre WAND cita `US.2016189026.A1` y la pregunta fuera de dominio termina en evidencia insuficiente. Para el modelo local, repetir con `--provider local --output docs/evidence/scrum-27-chat-local.json`. Al terminar, detener Uvicorn con Ctrl+C y quitar las variables en su ventana:
 
 ```powershell
 Remove-Item Env:QDRANT_URL, Env:ASISTENTE_DATA_DIR, Env:HF_HUB_OFFLINE, Env:TRANSFORMERS_OFFLINE
