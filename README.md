@@ -1,18 +1,8 @@
 # Asistente de revisión de literatura
 
-[Estado del proyecto y plan de entrega al 28 de noviembre](docs/estado-del-proyecto.md). Incluye el mapa de archivos, los hitos pendientes en Jira y las correcciones para ensayar la restauración del corpus mixto.
+Asistente local para investigar detección de caídas en el hogar mediante ML/DL. La colección activa, `s17_20261112_patents`, reúne 100 publicaciones científicas y seis patentes o solicitudes, incluida la de Óscar Rojas/USACH sobre consultas WAND ([selección](docs/patent-corpus-2026-11-12.md)). La web permite buscar en español e inglés en modo semántico, léxico (BM25) o híbrido, filtrar por fecha y tipo, leer fichas, copiar referencias y conversar sobre el contexto recuperado con Gemini o con un modelo local. Las respuestas citan sus fuentes, los seguimientos se reformulan con el historial y cada conversación conserva la generación de su primer turno. La CLI captura, construye, publica, respalda y restaura el corpus y retira generaciones históricas. La evaluación de relevancia y fidelidad sigue pendiente.
 
-**Actualización 15-11-2026:** la colección local activa `s17_20261112_patents`
-contiene 100 publicaciones científicas y seis patentes/solicitudes, incluida la
-de Óscar Rojas/USACH sobre consultas WAND. Búsqueda semántica, léxica e híbrida
-disponibles. Incluye 109 fragmentos. SCRUM-18 añade conversación con Gemini,
-citas verificables e historial local separado en Qdrant.
-[Selección del corpus](docs/patent-corpus-2026-11-12.md) ·
-[Implementación y comprobaciones del chat](docs/implementation-scrum-18.md).
-
-Asistente local para investigar detección de caídas en el hogar mediante ML/DL. La web permite buscar en español e inglés, filtrar por fecha y tipo, leer fichas, copiar referencias y preguntar sobre el contexto recuperado. El historial conserva la generación del primer turno. La CLI permite respaldar y restaurar el corpus y retirar generaciones históricas. La evaluación de relevancia y fidelidad sigue pendiente.
-
-[Revisión documental y comprobaciones del 8 de noviembre](docs/revision-documentacion-2026-11-08.md). Los registros de cada incremento conservan sus cifras y fechas originales.
+El [estado del proyecto](docs/estado-del-proyecto.md), revisado el 9 de diciembre, resume lo terminado, lo pendiente y los riesgos. El [índice de la documentación](docs/README.md) separa las guías vigentes de los registros de cada incremento, que conservan sus cifras y fechas originales.
 
 ## Requisitos
 
@@ -34,7 +24,7 @@ Desde la raíz del repositorio:
 .\scripts\bootstrap.ps1 -Python python
 ```
 
-El script crea `.venv`, instala con el lockfile y crea directorios locales. Si Python no está en PATH, pasar su ruta mediante `-Python`. No modifica una configuración `.env` existente. En este equipo se utilizó el Python 3.12.14 incluido en el runtime de Codex.
+El script crea `.venv`, instala con el lockfile y crea directorios locales. Si Python no está en PATH, pasar su ruta mediante `-Python`. No modifica una configuración `.env` existente.
 
 Configurar `OPENALEX_API_KEY` en `.env`. Obtenerla en [OpenAlex](https://openalex.org/settings/api). La clave no se guarda en Git, snapshots, imágenes Docker ni en la web.
 
@@ -91,11 +81,11 @@ docker compose --profile ollama up -d
 docker compose exec ollama ollama pull qwen2.5:7b
 ```
 
-`config/chat.json` fija el digest del modelo; si Ollama tiene otra versión de `qwen2.5:7b`, el selector la muestra como no disponible. El 9 de diciembre, en una RX 6600 XT de 8 GB con Vulkan, cada respuesta tardó 11–16 s; la primera carga añadió unos 10 s. Gemini tardó 2–6 s en las mismas seis preguntas. Sin GPU, un modelo de 7B puede superar el plazo de 120 s.
+`config/chat.json` fija el digest del modelo; si Ollama tiene otra versión de `qwen2.5:7b`, el selector la muestra como no disponible. El 9 de diciembre, en una RX 6600 XT de 8 GB con Vulkan, cada respuesta tardó 11–16 s en una primera serie y 25–43 s en la [comprobación de SCRUM-21](docs/implementation-scrum-21.md#límites-observados), sin que se aclarara la diferencia; la primera carga añadió unos 10 s. Gemini tardó entre 1,6 y 6 s. Sin GPU, un modelo de 7B puede superar el plazo de 120 s.
 
 Abrir «Conversación», elegir el modelo, enviar una pregunta y pulsar sus citas para abrir fichas de la misma generación. Sin ningún modelo el buscador sigue disponible.
 
-Un seguimiento puede omitir el tema, como «¿Y cuáles se probaron en casa?». Antes de buscar, el modelo elegido lo reescribe como consulta autónoma a partir de los turnos recientes. Si falla o no responde en 10 s (Gemini) o 20 s (modelo local), se busca con la consulta anterior seguida de la pregunta actual. La conversación muestra la búsqueda usada cuando difiere de la pregunta. Cada envío aplica sus propios filtros y conserva la generación del primer turno. Reescribir añade una llamada al modelo: con Gemini, una solicitud más de la cuota. Los límites de evidencia distinguen resúmenes, metadatos y evidencia insuficiente; las citas comprueban pertenencia al contexto, no fidelidad semántica. Esa evaluación queda para S3.
+Un seguimiento puede omitir el tema, como «¿Y cuáles se probaron en casa?». Antes de buscar, el modelo elegido lo reescribe como consulta autónoma a partir de los turnos recientes. Si falla o no responde en 10 s (Gemini) o 20 s (modelo local), se busca con la consulta anterior seguida de la pregunta actual. La conversación muestra la búsqueda usada cuando difiere de la pregunta. Cada envío aplica sus propios filtros y conserva la generación del primer turno. Reescribir añade una llamada al modelo: con Gemini, una solicitud más de la cuota. Los límites de evidencia distinguen resúmenes, metadatos y evidencia insuficiente; las citas comprueban pertenencia al contexto, no fidelidad semántica. Esa evaluación es parte de SCRUM-22.
 
 Si el modelo elegido no está disponible, agotó su cuota o falló, el mensaje lo indica y «Editar pregunta» permite enviarla con el otro. Si la pregunta y los fragmentos superan el límite de entrada del modelo, hay que editarla o cambiar de modelo. Cuando no se recupera ningún fragmento, el turno lo dice sin llamar al modelo; si había filtros, «Quitar filtros» los limpia y devuelve la pregunta al cuadro. Un error interno no muestra detalles: queda en el registro de la API. Códigos y mensajes: [contratos](docs/contracts/README.md#conversación-e-historial).
 
@@ -126,17 +116,9 @@ Crear colecciones no publica datos ni cambia los alias. La CLI construye nuevas 
 
 - [Contratos y propiedad de datos](docs/contracts/README.md).
 - [Arquitectura C4 y decisiones](docs/architecture/README.md).
-- [Reglas de revisión del corpus](corpus/README.md).
-- [Registro de implementación y comprobaciones](docs/implementation-scrum-10-11.md).
-- [Captura y selección real de SCRUM-12](docs/implementation-scrum-12.md).
-- [Búsqueda, interfaz y mediciones de SCRUM-13](docs/implementation-scrum-13.md).
-- [Pruebas y recuperación de SCRUM-14](docs/implementation-scrum-14.md).
-- [Conector de patentes EPO OPS: primer incremento de SCRUM-16](docs/implementation-scrum-16.md).
-- [BM25, modos y generaciones híbridas de SCRUM-17](docs/implementation-scrum-17.md).
-- [Chat, historial, operación y pruebas de SCRUM-18](docs/implementation-scrum-18.md).
-- [Seguimientos, errores del chat y sus límites en SCRUM-21](docs/implementation-scrum-21.md).
-- [Patentes reales y caso Óscar Rojas/USACH](docs/patent-corpus-2026-11-12.md).
+- [Reglas de revisión del corpus](corpus/README.md) y [patentes reales, con el caso Óscar Rojas/USACH](docs/patent-corpus-2026-11-12.md).
 - [Guion de demo y comandos de respaldo/restauración](docs/demo-local.md).
+- [Registros de cada incremento](docs/README.md#registros-por-incremento), de SCRUM-10 a SCRUM-21.
 
 ## Captura y selección del corpus
 

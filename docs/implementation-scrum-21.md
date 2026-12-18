@@ -1,6 +1,6 @@
 # SCRUM-21 · Seguimiento de consultas y manejo de errores
 
-Implementación del 9 de diciembre de 2026 en la rama `claude/scrum-21-seguimiento-8dd113`, basada en `main` (`68e3d40`). No cambia estados de Jira, la generación publicada ni los alias del corpus. El criterio de cierre está en el [estado del proyecto](estado-del-proyecto.md): tras preguntar por sensores de caídas, «¿Y cuáles se probaron en casa?» debe recuperar evidencia del tema anterior, conservar la generación y respetar un cambio de filtro; también se prueba el caso sin evidencia.
+Implementación del 9 de diciembre de 2026 en la rama `claude/scrum-21-seguimiento-8dd113`, basada en `main` (`68e3d40`). No cambia estados de Jira, la generación publicada ni los alias del corpus. El criterio de cierre figuraba en la revisión del 28 de noviembre del [estado del proyecto](estado-del-proyecto.md): tras preguntar por sensores de caídas, «¿Y cuáles se probaron en casa?» debe recuperar evidencia del tema anterior, conservar la generación y respetar un cambio de filtro; también se prueba el caso sin evidencia.
 
 ## Seguimientos
 

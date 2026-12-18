@@ -40,8 +40,16 @@ _Avoid_: Sesión de búsqueda, generación
 Pregunta y respuesta guardadas juntas, con orden, configuración, contexto y citas. Su ID de envío permite recuperar el mismo resultado al reintentar.
 _Avoid_: Intento remoto, mensaje sin confirmar
 
+**Seguimiento**:
+Pregunta que depende de turnos anteriores, como «¿Y cuáles se probaron en casa?». Es un turno nuevo; antes de buscar se reformula como consulta autónoma.
+_Avoid_: Reintento
+
+**Consulta de recuperación**:
+Texto con que se buscan los fragmentos de un turno: la pregunta, su reformulación por el modelo elegido o, si esta falla, la consulta anterior seguida de la pregunta. El turno la guarda con su método; la respuesta contesta la pregunta, no la consulta.
+_Avoid_: Pregunta reescrita, prompt
+
 **Contexto recuperado**:
-Fragmentos de la colección seleccionados para la pregunta actual. Recuperarlos no significa que sean relevantes ni que se citen todos.
+Fragmentos de la colección seleccionados con la consulta de recuperación del turno. Recuperarlos no significa que sean relevantes ni que se citen todos.
 _Avoid_: Evidencia evaluada, historial
 
 **Cita**:

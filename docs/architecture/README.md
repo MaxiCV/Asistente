@@ -1,8 +1,8 @@
-# Arquitectura de los incrementos SCRUM-10 a SCRUM-18
+# Arquitectura C4 y decisiones
 
-El [modelo C4](workspace.dsl) conserva la arquitectura aprobada: web React/TypeScript, API FastAPI, CLI Python separada, Qdrant como única base de datos y archivos persistentes. Patentes, BM25/RRF y chat de Sprint 2 están implementados; la evaluación de Sprint 3 sigue pendiente.
+El [modelo C4](workspace.dsl) conserva la arquitectura aprobada: web React/TypeScript, API FastAPI, CLI Python separada, Qdrant como única base de datos y archivos persistentes. Están implementados las patentes, BM25/RRF, el chat de Sprint 2 y la reformulación de seguimientos de SCRUM-21; la evaluación (SCRUM-22) sigue pendiente.
 
-Revisión del 15 de noviembre de 2026: cinco contenedores C4 implementados y un sexto futuro para evaluación offline. Compose ejecuta tres servicios; API y CLI son procesos distintos con módulos compartidos. [Comprobaciones y pendientes del chat](../implementation-scrum-18.md).
+Revisión del 9 de diciembre de 2026: cinco contenedores C4 implementados y un sexto futuro para evaluación offline. Compose ejecuta tres servicios, más Ollama con el perfil opcional `ollama`; API y CLI son procesos distintos con módulos compartidos. Comprobaciones del chat: [SCRUM-18](../implementation-scrum-18.md) y [SCRUM-21](../implementation-scrum-21.md).
 
 ## Límites de responsabilidad
 
@@ -15,7 +15,7 @@ Revisión del 15 de noviembre de 2026: cinco contenedores C4 implementados y un 
 
 API y CLI comparten módulos de contratos, configuración, identidad y generaciones. No hay workers, colas, almacenamiento SQL ni segundo puntero mutable del índice activo.
 
-La API se ejecuta con un único proceso. `CorpusRetriever` implementa `BaseRetriever` de LlamaIndex sobre los grupos existentes y sus fragmentos ganadores; usa sus mismos IDs y no construye otro índice ni inicializa embeddings implícitos. Cada petición elige proveedor: Gemini (`llama-index-llms-google-genai`) u Ollama (`llama-index-llms-ollama`), que corre fuera de la API, en el equipo o en un contenedor opcional. Ambos reciben el mismo prompt y su salida pasa la misma validación de citas. El proveedor se crea solo cuando hay contexto. El historial queda fijado a la generación del primer turno y almacena IDs del contexto recuperado y de las fuentes citadas. Los bloqueos por solicitud y conversación permiten reintentos y serialización dentro de ese proceso.
+La API se ejecuta con un único proceso. `CorpusRetriever` implementa `BaseRetriever` de LlamaIndex sobre los grupos existentes y sus fragmentos ganadores; usa sus mismos IDs y no construye otro índice ni inicializa embeddings implícitos. Cada petición elige proveedor: Gemini (`llama-index-llms-google-genai`) u Ollama (`llama-index-llms-ollama`), que corre fuera de la API, en el equipo o en un contenedor opcional. Ambos reciben el mismo prompt y su salida pasa la misma validación de citas. Con historial, el mismo proveedor reescribe antes el seguimiento como consulta autónoma, con un plazo propio de 10 s en Gemini y 20 s en el modelo local; si falla, se busca con la consulta anterior seguida de la pregunta. El turno guarda la consulta usada y su método. La respuesta solo se pide cuando hay contexto. El historial queda fijado a la generación del primer turno y almacena IDs del contexto recuperado y de las fuentes citadas. Los bloqueos por solicitud y conversación permiten reintentos y serialización dentro de ese proceso.
 
 ## Evidencia de publicación
 
@@ -39,9 +39,10 @@ La cobertura rechaza recibos presentes incompatibles con 503 `corpus_unavailable
 - Recuperación densa exacta agrupada por documento, con máximo score de fragmento y desempate por UUID. Filtros aplicados a catálogo y fragmentos, paginación estable para el corpus pequeño.
 - Patentes EPO OPS y selección revisada incorporadas a `s17_20261112_patents`: 106 documentos y 109 fragmentos. BM25 y fusión RRF habilitadas por manifiesto, conservando lectura de generaciones solo densas.
 - Síntesis con Gemini 3.5 Flash-Lite o, a elección, `qwen2.5:7b` local en Ollama con digest fijado; validación de pertenencia de citas y niveles de evidencia. Persistencia confirmada en colección Qdrant sin vectores ni alias; creación perezosa, clave estable por envío y paginación del historial.
+- Reformulación de seguimientos con el proveedor del envío y una regla determinista de respaldo; cada turno registra su consulta de recuperación y el método (SCRUM-21). Cuota agotada (429), prompt demasiado largo (422), plazo vencido (504) y error interno (500) tienen códigos propios.
 - Respaldo y restauración de la generación activa, incluidos pesos y procedencia, con ensayo aislado registrado en [SCRUM-14](../implementation-scrum-14.md). El código, las imágenes Docker y las generaciones históricas requieren conservación separada.
 
-## Protocolo definido para SCRUM-26
+## Protocolo de generaciones (SCRUM-26)
 
 1. `fetch` ya captura JSONL, conteos, filtros y hashes en SCRUM-12. Una captura incompleta nunca es elegible.
 2. `build` reutiliza la lectura validada del snapshot y la selección normalizada (`select_documents`), prepara fragmentos y escribe nuevas colecciones.
@@ -54,5 +55,7 @@ La cobertura rechaza recibos presentes incompatibles con 503 `corpus_unavailable
 
 ## Siguientes sprints
 
-Sprint 3: consultas anotadas, métricas RAGAS, relevancia, revisión de respuestas y reformulación de seguimientos. La elección de embeddings prioriza relevancia y velocidad local; E5 es provisional, BGE-M3 y EmbeddingGemma 2 son candidatos. La validación estructural de citas de S2 no sustituye esta evaluación.
+Sprint 3 (SCRUM-22): consultas anotadas, métricas RAGAS, relevancia y revisión de respuestas. La elección de embeddings prioriza relevancia y velocidad local; E5 es provisional, BGE-M3 y EmbeddingGemma 2 son candidatos. La validación estructural de citas de S2 no sustituye esta evaluación.
+
+El despliegue en la VM de Google Cloud (SCRUM-23 y SCRUM-24) todavía no está descrito en este modelo; sus hallazgos abiertos están en el [estado del proyecto](../estado-del-proyecto.md#hallazgos-que-afectan-a-la-entrega).
 
