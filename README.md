@@ -170,7 +170,7 @@ Las pruebas de integración crean y eliminan solo colecciones y alias de prueba 
 
 ## Despliegue en la VM
 
-Cada push a `main` que supera la verificación se despliega en la VM de Google Cloud. El workflow entra por SSH, lleva `~/Asistente` al commit con `git reset --hard` y reconstruye `api` y `web` con Compose. El reset conserva los archivos sin seguimiento, como `.env` y `data/`, y descarta los cambios locales en archivos versionados.
+Cada push a `main` que supera la verificación se despliega en la VM de Google Cloud. El workflow entra por SSH, lleva `~/Asistente` al commit con `git reset --hard`, reconstruye `api` y `web` con Compose y borra las imágenes que quedan sin uso. La imagen de la API instala las dependencias antes de copiar el código, así que un cambio en `backend/` no reinstala PyTorch. El reset conserva los archivos sin seguimiento, como `.env` y `data/`, y descarta los cambios locales en archivos versionados.
 
 La IP de la VM cambia, así que tanto la web como el SSH pasan por un túnel de Cloudflare. `cloudflared` corre en la VM como servicio del sistema, configurado desde el panel de Cloudflare y fuera de este repositorio. El dominio está registrado en name.com y usa los nameservers de Cloudflare.
 

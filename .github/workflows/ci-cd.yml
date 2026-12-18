@@ -211,7 +211,7 @@ jobs:
             -o ServerAliveInterval=30 \
             -o ServerAliveCountMax=20 \
             "${USER_CLEAN}@${HOST_CLEAN}" \
-            "set -e && cd ~/Asistente && git fetch origin main && git reset --hard '${TARGET_SHA}' && docker compose up -d --build api web"
+            "set -e && cd ~/Asistente && git fetch origin main && git reset --hard '${TARGET_SHA}' && docker compose up -d --build api web && docker image prune -f"
 
       - name: Limpiar clave SSH temporal
         if: always()
