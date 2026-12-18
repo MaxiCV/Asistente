@@ -17,6 +17,10 @@ from app.embeddings.local import MODEL_FILES, verify_model_files
 from app.indexing.build import validate_collections, validate_patent_provenance, writer_lock
 from app.ingestion.snapshot import read_snapshot
 
+# El formato 2 añade config/chat.json y, con patentes, config/epo_ops.json. Los respaldos
+# de formato 1, anteriores a SCRUM-27, siguen siendo restaurables.
+BACKUP_FORMAT = 2
+
 
 def checked_path(root: Path, name: str) -> Path:
     relative = PurePosixPath(name)
@@ -94,7 +98,8 @@ def backup(client, settings, config, destination: Path, review_csv: Path):
         for path in sorted((settings.data_dir / "runs").glob("*.json")):
             copy(path, f"data/runs/{path.name}")
         copy(review_csv, "corpus/revision_corpus.csv")
-        for filename in ("embedding.json", "openalex.json"):
+        # Se copian tal cual: la forma de chat.json depende de la versión del código.
+        for filename in ("embedding.json", "openalex.json", "chat.json"):
             copy(ROOT / "config" / filename, f"config/{filename}")
         if manifest.patent_selection_sha256:
             copy(ROOT / "config/epo_ops.json", "config/epo_ops.json")
@@ -118,7 +123,7 @@ def backup(client, settings, config, destination: Path, review_csv: Path):
         if pin_generation(client, settings.data_dir, config).generation_id != pinned.generation_id:
             raise ValueError("La generación cambió durante el respaldo")
         result = {
-            "format": 1,
+            "format": BACKUP_FORMAT,
             "created_at": datetime.now(UTC).isoformat(),
             "qdrant_version": "1.20.0",
             "generation": pinned.generation_id,
@@ -134,7 +139,8 @@ def backup(client, settings, config, destination: Path, review_csv: Path):
 
 def verify_backup(source: Path):
     record = json.loads((source / "backup.json").read_text("utf-8"))
-    if record["format"] != 1 or record["qdrant_version"] != "1.20.0":
+    backup_format = record["format"]
+    if backup_format not in range(1, BACKUP_FORMAT + 1) or record["qdrant_version"] != "1.20.0":
         raise ValueError("Formato o versión de respaldo incompatible")
     names = collection_names(record["generation"])
     required = {
@@ -147,6 +153,8 @@ def verify_backup(source: Path):
         f"data/generations/{record['generation']}/manifest.json",
         f"data/generations/{record['generation']}/published.json",
     }
+    if backup_format >= 2:
+        required.add("config/chat.json")
     if not required.issubset(record["files"]):
         raise ValueError("Respaldo incompleto")
     if record["aliases"] != dict(zip(("documents", "passages"), names, strict=True)):
@@ -191,6 +199,8 @@ def verify_backup(source: Path):
         select_patents(source / "data", selection)
         rows = PatentSelectionFile.model_validate_json(selection.read_text("utf-8"))
         required.add(f"data/generations/{manifest.generation_id}/patent_selection.json")
+        if backup_format >= 2:
+            required.add("config/epo_ops.json")
         for snapshot_id in {r.snapshot_id for r in rows.records}:
             relative = f"data/patents/snapshots/{snapshot_id}"
             pm = json.loads((source / relative / "manifest.json").read_text("utf-8"))

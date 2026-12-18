@@ -1,23 +1,68 @@
 import json
 import os
-from contextlib import closing
+import re
+import shutil
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+import yaml
 from app.catalog.generations import pin_generation
-from app.contracts import Bm25Config, GenerationManifest, PublicationReceipt, SearchParams
-from app.core.config import Settings, embedding_config
+from app.contracts import (
+    Bm25Config,
+    Document,
+    GenerationManifest,
+    PublicationReceipt,
+    SearchParams,
+)
+from app.core.config import ROOT, Settings, embedding_config
 from app.core.files import atomic_json, sha256_file
 from app.indexing.build import build_generation, validate_collections, validate_patent_provenance
 from app.indexing.publish import publish_generation
+from app.ingestion.patent_corpus import select_patents
+from app.main import create_app
 from app.recovery import backup, checked_path, restore, verify_backup
 from app.search.service import search_documents
+from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient, models
 from test_normalize import make_snapshot, review, work
 from test_patent_corpus import selected  # noqa: F401
 from test_search_flow import Encoder, ScopedClient
+
+RECOVERY_DIR = re.compile(r"\$\{RECOVERY_DIR(:-[^}]*)?\}")
+
+
+def recovery_container(restored, app_root, monkeypatch):
+    """Rebuild the recovery API's /app from compose.recovery.yaml over a restored folder.
+
+    The image provides config/ (Dockerfile: COPY config ./config); Compose binds go on top.
+    Returns the host folder mounted at /app/data and points ROOT at the rebuilt /app.
+    """
+    compose = yaml.safe_load((ROOT / "compose.recovery.yaml").read_text("utf-8"))
+    mounts = {}
+    for volume in compose["services"]["api"]["volumes"]:
+        if isinstance(volume, str):
+            source, target = RECOVERY_DIR.sub("{restored}", volume).split(":")[:2]
+        else:
+            source, target = RECOVERY_DIR.sub("{restored}", volume["source"]), volume["target"]
+        assert source.startswith("{restored}/"), "Montaje sin RECOVERY_DIR"
+        mounts[PurePosixPath(target)] = Path(source.replace("{restored}", str(restored)))
+    shutil.copytree(ROOT / "config", app_root / "config")
+    for target, source in sorted(mounts.items()):
+        if not target.is_relative_to("/app/config"):
+            continue
+        assert source.exists(), f"Compose no puede montar {source}"
+        destination = app_root / target.relative_to("/app")
+        if source.is_dir():
+            shutil.rmtree(destination, ignore_errors=True)
+            shutil.copytree(source, destination)
+        else:
+            shutil.copyfile(source, destination)
+    monkeypatch.setattr("app.core.config.ROOT", app_root)
+    return mounts[PurePosixPath("/app/data")]
 
 
 def model_fixture(root):
@@ -146,8 +191,13 @@ def test_manifest_requires_selection_in_both_directions(generation_manifest):
             GenerationManifest.model_validate(generation_manifest().model_dump() | change)
 
 
-@pytest.mark.integration
-def test_patent_bm25_backup_restore_roundtrip(tmp_path, selected):  # noqa: F811
+@pytest.fixture
+def restored_backup(request, tmp_path, selected):  # noqa: F811
+    """Publish a mixed BM25 generation, back it up and restore it into an empty Qdrant.
+
+    Parameter 1 strips the bundle down to a backup made before SCRUM-27: format 1,
+    without config/chat.json or config/epo_ops.json.
+    """
     source_url, restore_url = os.getenv("QDRANT_TEST_URL"), os.getenv("QDRANT_RESTORE_TEST_URL")
     if not source_url or not restore_url or source_url == restore_url:
         pytest.skip("Requiere QDRANT_TEST_URL y QDRANT_RESTORE_TEST_URL exclusivo")
@@ -189,36 +239,26 @@ def test_patent_bm25_backup_restore_roundtrip(tmp_path, selected):  # noqa: F811
             publish_generation(client, settings, embedding_config(), generation)
             source = root / "backup"
             backup(client, settings, embedding_config(), source, csv_path)
-            assert (source / "config/epo_ops.json").is_file()
-            _, manifest = verify_backup(source)
+            if getattr(request, "param", 2) == 1:
+                record = json.loads((source / "backup.json").read_text())
+                for name in ("config/chat.json", "config/epo_ops.json"):
+                    (source / name).unlink()
+                    del record["files"][name]
+                atomic_json(source / "backup.json", record | {"format": 1})
+            record, manifest = verify_backup(source)
             restored = root / "restored"
             result = restore(recovered, restore_url, source, restored)
-            assert result["documents"] == 2
-            pinned = pin_generation(recovered, restored / "data", embedding_config())
-            for mode in ("lexical", "hybrid"):
-                found = search_documents(
-                    recovered,
-                    pinned,
-                    Encoder(),
-                    SearchParams(q="Synthetic", mode=mode, document_type="all"),
-                )
-                assert len(found.results) == 2
-            # Schema and checksums alone cannot hide a changed patent catalogue.
-            patent = next(
-                d
-                for d in search_documents(
-                    recovered, pinned, Encoder(), SearchParams(q="title", document_type="patent")
-                ).results
+            yield SimpleNamespace(
+                source=source,
+                record=record,
+                manifest=manifest,
+                restored=restored,
+                result=result,
+                recovered=recovered,
+                restore_url=restore_url,
+                names=names,
+                patent=select_patents(root, selection)[0],
             )
-            changed = patent.document.model_dump(mode="json") | {"title": "Altered catalogue"}
-            recovered.set_payload(
-                names[0], {"document": changed}, points=[str(patent.document.document_id)]
-            )
-            with pytest.raises(ValueError, match="Catálogo de patentes"):
-                validate_patent_provenance(recovered, manifest, restored / "data")
-            without = manifest.model_copy(update={"patent_selection_sha256": None})
-            with pytest.raises(ValueError, match="procedencia"):
-                validate_collections(recovered, without)
         finally:
             for db, alias_prefix in ((underlying, prefix), (recovered, "")):
                 aliases = [
@@ -240,6 +280,125 @@ def test_patent_bm25_backup_restore_roundtrip(tmp_path, selected):  # noqa: F811
                     if db.collection_exists(name):
                         db.delete_collection(name)
             assert underlying.get_aliases().model_dump() == original_aliases
+
+
+@pytest.mark.integration
+def test_patent_bm25_backup_restore_roundtrip(restored_backup):
+    bundle, recovered = restored_backup, restored_backup.recovered
+    assert (bundle.source / "config/epo_ops.json").is_file()
+    assert bundle.result["documents"] == 2
+    restored = bundle.restored
+    pinned = pin_generation(recovered, restored / "data", embedding_config())
+    for mode in ("lexical", "hybrid"):
+        found = search_documents(
+            recovered,
+            pinned,
+            Encoder(),
+            SearchParams(q="Synthetic", mode=mode, document_type="all"),
+        )
+        assert len(found.results) == 2
+    # Schema and checksums alone cannot hide a changed patent catalogue.
+    patent = next(
+        d
+        for d in search_documents(
+            recovered, pinned, Encoder(), SearchParams(q="title", document_type="patent")
+        ).results
+    )
+    changed = patent.document.model_dump(mode="json") | {"title": "Altered catalogue"}
+    recovered.set_payload(
+        bundle.names[0], {"document": changed}, points=[str(patent.document.document_id)]
+    )
+    with pytest.raises(ValueError, match="Catálogo de patentes"):
+        validate_patent_provenance(recovered, bundle.manifest, restored / "data")
+    without = bundle.manifest.model_copy(update={"patent_selection_sha256": None})
+    with pytest.raises(ValueError, match="procedencia"):
+        validate_collections(recovered, without)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("restored_backup", [2, 1], indirect=True, ids=["format2", "format1"])
+def test_backup_restore_create_app(restored_backup, tmp_path, monkeypatch):
+    """The recovery API starts on what restore wrote, wired as compose.recovery.yaml does."""
+    bundle = restored_backup
+    chat = bundle.restored / "config/chat.json"
+    if bundle.record["format"] == 2:
+        assert chat.read_bytes() == (ROOT / "config/chat.json").read_bytes()
+    else:
+        assert not chat.exists()
+    data_dir = recovery_container(bundle.restored, tmp_path / "container", monkeypatch)
+    settings = Settings(_env_file=None, ASISTENTE_DATA_DIR=data_dir, qdrant_url=bundle.restore_url)
+    manifest, patent = bundle.manifest, bundle.patent
+    with TestClient(create_app(settings, Encoder)) as api:
+        assert api.get("/api/v1/health").status_code == 200
+        ready = api.get("/api/v1/ready").json()
+        assert ready["status"] == "ready", ready
+        assert ready["index_generation"] == manifest.generation_id
+        corpus = api.get("/api/v1/corpus").json()
+        assert corpus["document_count"] == manifest.document_count == 2
+        detail = api.get(
+            f"/api/v1/documents/{patent.document_id}",
+            params={"index_generation": manifest.generation_id},
+        )
+        assert detail.status_code == 200, detail.text
+        assert Document.model_validate(detail.json()["document"]) == patent
+        for mode in ("semantic", "lexical", "hybrid"):
+            found = api.get(
+                "/api/v1/documents",
+                params={"q": patent.title, "mode": mode, "document_type": "patent"},
+            ).json()
+            assert [hit["document"]["document_id"] for hit in found["results"]] == [
+                str(patent.document_id)
+            ]
+
+
+def test_recovery_api_starts_from_backup_without_chat_json(tmp_path, monkeypatch):
+    """Backups made before SCRUM-27 lack config/chat.json; the image provides it."""
+    restored = tmp_path / "restored"
+    (restored / "data").mkdir(parents=True)
+    (restored / "config").mkdir()
+    for name in ("embedding.json", "openalex.json"):
+        shutil.copyfile(ROOT / "config" / name, restored / "config" / name)
+    data_dir = recovery_container(restored, tmp_path / "container", monkeypatch)
+    assert data_dir == restored / "data"
+
+    @contextmanager
+    def connection(*args, **kwargs):
+        yield SimpleNamespace(get_aliases=lambda: SimpleNamespace(aliases=[]))
+
+    monkeypatch.setattr("app.main.qdrant_connection", connection)
+    settings = Settings(_env_file=None, ASISTENTE_DATA_DIR=data_dir)
+    with TestClient(create_app(settings, encoder_factory=lambda *_: object())) as api:
+        assert api.get("/api/v1/health").status_code == 200
+        assert api.get("/api/v1/ready").json()["checks"] == {
+            "qdrant": True,
+            "model": True,
+            "corpus": False,
+        }
+
+
+@pytest.mark.parametrize(
+    ("backup_format", "missing", "error"),
+    [
+        (1, set(), None),
+        (2, set(), None),
+        (2, {"config/chat.json"}, "Respaldo incompleto"),
+        (2, {"config/epo_ops.json"}, "Respaldo de patentes incompleto"),
+        (3, set(), "Formato"),
+    ],
+)
+def test_backup_format_sets_required_configuration(patent_bundle, backup_format, missing, error):
+    source, _ = patent_bundle
+    record = json.loads((source / "backup.json").read_text())
+    if backup_format > 1:
+        for name in {"config/chat.json", "config/epo_ops.json"} - missing:
+            shutil.copyfile(ROOT / name, source / name)
+            record["files"][name] = sha256_file(source / name)
+    atomic_json(source / "backup.json", record | {"format": backup_format})
+    if error is None:
+        assert verify_backup(source)[0]["format"] == backup_format
+    else:
+        with pytest.raises(ValueError, match=error):
+            verify_backup(source)
 
 
 @pytest.mark.parametrize("name", ["../outside", "/absolute", "C:/drive", "data\\escape"])
