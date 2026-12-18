@@ -461,6 +461,8 @@ class GeminiChatConfig(Contract):
     max_prompt_chars: int = Field(default=40000, ge=2000, le=200000)
     timeout_seconds: float = Field(default=30, gt=0, le=60)
     operation_timeout_seconds: float = Field(default=60, gt=0, le=65)
+    # Follow-up rewriting; when it expires, retrieval uses the deterministic rule.
+    rewrite_timeout_seconds: float = Field(default=10, gt=0, le=30)
 
 
 class OllamaChatConfig(Contract):
@@ -473,6 +475,7 @@ class OllamaChatConfig(Contract):
     max_prompt_chars: int = Field(default=20000, ge=2000, le=200000)
     timeout_seconds: float = Field(default=120, gt=0, le=600)
     operation_timeout_seconds: float = Field(default=150, gt=0, le=630)
+    rewrite_timeout_seconds: float = Field(default=20, gt=0, le=120)
     keep_alive: Text = "30m"
     think: bool | None = False
 
@@ -517,11 +520,21 @@ class ChatRequest(Contract):
             raise ValueError("date_from no puede ser posterior a date_to")
         return self
 
-    def retrieval(self, default_mode):
+    def retrieval(self, default_mode, query=None):
+        """Filters of this send; a follow-up searches with its standalone query."""
         values = self.model_dump(
             exclude={"request_id", "question", "conversation_id", "mode", "provider"}
         )
-        return RetrievalParams(q=self.question, mode=self.mode or default_mode, **values)
+        return RetrievalParams(q=query or self.question, mode=self.mode or default_mode, **values)
+
+
+class RetrievalQuery(Contract):
+    """Consulta con la que se recuperaron los fragmentos de un turno."""
+
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    # question: la pregunta tal cual; model: consulta autónoma redactada por el modelo
+    # elegido a partir del historial; rule: pregunta anterior y actual, sin modelo.
+    method: Literal["question", "model", "rule"]
 
 
 class Citation(Contract):
@@ -571,6 +584,8 @@ class ChatResponse(Contract):
     turn_index: int = Field(ge=1)
     index_generation: GenerationId
     mode: SearchMode
+    # Absent in turns saved before SCRUM-21, which searched with the question alone.
+    retrieval_query: RetrievalQuery | None = None
     status: Literal["answered", "insufficient_evidence"]
     evidence_level: Literal["abstract", "metadata_only", "mixed", "none"]
     answer: Text

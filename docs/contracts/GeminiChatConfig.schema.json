@@ -54,6 +54,13 @@
       "maximum": 65,
       "title": "Operation Timeout Seconds",
       "type": "number"
+    },
+    "rewrite_timeout_seconds": {
+      "default": 10,
+      "exclusiveMinimum": 0,
+      "maximum": 30,
+      "title": "Rewrite Timeout Seconds",
+      "type": "number"
     }
   },
   "title": "GeminiChatConfig",

@@ -1,7 +1,10 @@
 import asyncio
+import logging
 import os
+import traceback
 from typing import Literal
 
+import httpx
 from pydantic import BaseModel
 
 from app.chat.errors import ChatError
@@ -9,6 +12,7 @@ from app.contracts import LlmAnswer
 
 NAMES = {"google-genai": "Gemini", "ollama": "el modelo local"}
 PROBE_TIMEOUT_SECONDS = 3
+logger = logging.getLogger(__name__)
 
 
 class ProviderAnswer(BaseModel):
@@ -33,8 +37,87 @@ class LocalAnswer(BaseModel):
     status: Literal["answered", "insufficient_evidence"]
 
 
+class ProviderQuery(BaseModel):
+    """Consulta de búsqueda autónoma para recuperar fragmentos."""
+
+    query: str
+
+
 def unavailable(message):
     return ChatError(503, "llm_unavailable", message)
+
+
+def title(name):
+    return name[:1].upper() + name[1:]
+
+
+def other_name(config):
+    return NAMES["google-genai" if config.provider == "ollama" else "ollama"]
+
+
+def failure_label(exc):
+    """Exception type and HTTP status for the log, without the provider's message."""
+    status = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    return f"{type(exc).__name__} {status}" if isinstance(status, int) else type(exc).__name__
+
+
+def provider_failure(exc, config):
+    """API error for an exception raised while a provider generated text.
+
+    Provider messages may echo request details, so neither the response nor the log
+    includes them: unexpected failures are logged with their type and frames only.
+    """
+    if isinstance(exc, ChatError):
+        return exc
+    from google.genai import errors
+    from ollama import ResponseError
+
+    name, other = NAMES[config.provider], other_name(config)
+    if isinstance(exc, ConnectionError | httpx.ConnectError | httpx.ConnectTimeout):
+        return unavailable(f"No se pudo conectar con {name}. Comprueba el servicio y reintenta.")
+    if isinstance(exc, TimeoutError | httpx.TimeoutException):
+        return ChatError(
+            502,
+            "llm_failed",
+            f"{title(name)} no respondió dentro del plazo de {config.timeout_seconds:g} s. "
+            f"Reintenta el mismo envío o elige {other}.",
+        )
+    if isinstance(exc, errors.APIError):
+        if exc.code == 429:
+            return ChatError(
+                429,
+                "llm_quota_exceeded",
+                f"{title(name)} alcanzó su cuota o su límite de solicitudes. "
+                f"Espera unos minutos o elige {other}.",
+            )
+        if exc.code in (401, 403) or "API_KEY_INVALID" in str(exc.details):
+            return unavailable(
+                f"{title(name)} rechazó la clave configurada o el acceso a {config.model}. "
+                "Revisa GEMINI_API_KEY."
+            )
+        if exc.code == 404:
+            return unavailable(f"{title(name)} no ofrece el modelo {config.model}.")
+    if isinstance(exc, ResponseError) and exc.status_code == 404:
+        return unavailable(f"Falta descargar {config.model} en Ollama.")
+    if isinstance(exc, ValueError):
+        # Malformed JSON, a schema mismatch or an output outside LlmAnswer's limits.
+        return ChatError(
+            502,
+            "llm_failed",
+            f"{title(name)} devolvió una respuesta con formato inválido. Reintenta el mismo envío.",
+        )
+    if not isinstance(exc, errors.APIError | ResponseError | httpx.HTTPError):
+        logger.warning(
+            "Fallo no clasificado de %s: %s\n%s",
+            config.provider,
+            type(exc).__name__,
+            "".join(traceback.format_tb(exc.__traceback__, limit=-8)).rstrip(),
+        )
+    return ChatError(
+        502,
+        "llm_failed",
+        f"{title(name)} no pudo completar la respuesta. Reintenta el mismo envío o elige {other}.",
+    )
 
 
 def gemini_problem(settings):
@@ -72,6 +155,10 @@ class GeminiAnswerer:
         async with asyncio.timeout(self.config.timeout_seconds):
             raw = await self.llm.astructured_predict(ProviderAnswer, prompt, evidence=evidence)
             return LlmAnswer.model_validate(raw.model_dump())
+
+    async def query(self, prompt, data):
+        raw = await self.llm.astructured_predict(ProviderQuery, prompt, data=data)
+        return raw.query
 
     async def aclose(self):
         # The pinned adapter exposes no close method; close the underlying SDK clients.
@@ -123,6 +210,12 @@ class OllamaAnswerer:
                 raise unavailable(problem)
             raw = await self.llm.astructured_predict(LocalAnswer, prompt, evidence=evidence)
             return LlmAnswer.model_validate(raw.model_dump())
+
+    async def query(self, prompt, data):
+        if problem := await ollama_problem(self.client, self.config):
+            raise unavailable(problem)
+        raw = await self.llm.astructured_predict(ProviderQuery, prompt, data=data)
+        return raw.query
 
     async def aclose(self):
         await self.client.close()

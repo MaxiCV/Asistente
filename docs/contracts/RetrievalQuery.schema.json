@@ -1,0 +1,27 @@
+{
+  "additionalProperties": false,
+  "description": "Consulta con la que se recuperaron los fragmentos de un turno.",
+  "properties": {
+    "text": {
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+    },
+    "method": {
+      "enum": [
+        "question",
+        "model",
+        "rule"
+      ],
+      "title": "Method",
+      "type": "string"
+    }
+  },
+  "required": [
+    "text",
+    "method"
+  ],
+  "title": "RetrievalQuery",
+  "type": "object"
+}

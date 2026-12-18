@@ -2,7 +2,7 @@
 
 <!-- impeccable:product-schema 1 -->
 
-Contexto del producto revisado el 28 de noviembre de 2026. El [estado del proyecto y plan de entrega](docs/estado-del-proyecto.md) reúne los hitos pendientes, sus criterios de cierre y los hallazgos de la revisión.
+Contexto del producto revisado el 9 de diciembre de 2026. El [estado del proyecto y plan de entrega](docs/estado-del-proyecto.md) reúne los hitos pendientes, sus criterios de cierre y los hallazgos de la revisión.
 
 ## Platform
 
@@ -36,7 +36,7 @@ Se trabaja sobre la colección disponible y su contenido real. El producto no pr
 - Flujo disponible: escribir una consulta, aplicar filtros de fecha y tipo, recorrer resultados, abrir una ficha, revisar título/resumen/procedencia, visitar la fuente y copiar la referencia.
 - La CLI captura, prepara, publica y mantiene el corpus; la interfaz web consulta la API. La API no recibe la clave de OpenAlex.
 - La búsqueda semántica actual funciona sin consultar proveedores externos cuando el corpus y los pesos del modelo ya están preparados. La captura, la descarga inicial de pesos y la apertura de fuentes externas sí requieren conectividad.
-- El chat usa Gemini o un modelo local en Ollama, a elección. Gemini recibe pregunta, fuentes recuperadas y hasta cuatro turnos recientes; el modelo local procesa lo mismo sin salir del equipo que ejecuta Ollama. El historial se guarda en Qdrant y la pestaña conserva el identificador para recuperarlo. «Nueva conversación» no elimina el historial anterior.
+- El chat usa Gemini o un modelo local en Ollama, a elección; el mismo modelo reformula los seguimientos antes de buscar. Gemini recibe pregunta, fuentes recuperadas y hasta cuatro turnos recientes; el modelo local procesa lo mismo sin salir del equipo que ejecuta Ollama. El historial se guarda en Qdrant y la pestaña conserva el identificador para recuperarlo. «Nueva conversación» no elimina el historial anterior.
 - La paginación y el detalle mantienen la versión de colección elegida al comenzar la búsqueda. Una actualización del corpus no debe cambiar silenciosamente los documentos de esa consulta.
 
 Las instrucciones de ejecución y mantenimiento están en [README.md](README.md) y [docs/demo-local.md](docs/demo-local.md). El vocabulario de generaciones, manifiestos y publicación se mantiene en [GLOSSARY.md](GLOSSARY.md).
@@ -45,16 +45,16 @@ Las instrucciones de ejecución y mantenimiento están en [README.md](README.md)
 
 ### Capacidades disponibles y previstas
 
-Estado al 28 de noviembre de 2026. Las comprobaciones funcionales del chat están registradas en [SCRUM-18](docs/implementation-scrum-18.md).
+Estado al 9 de diciembre de 2026. Las comprobaciones funcionales del chat están registradas en [SCRUM-18](docs/implementation-scrum-18.md) y [SCRUM-21](docs/implementation-scrum-21.md).
 
 | Área | Disponible | Previsto para el MVP |
 | --- | --- | --- |
 | Fuentes | OpenAlex y EPO OPS; colección local de 100 publicaciones y seis patentes/solicitudes. | Ampliar cobertura solo mediante selección revisada. |
-| Búsqueda | Semántica local, BM25 e híbrida por RRF; filtros por fecha y tipo, resultados sin documentos duplicados y paginación. BM25 compara términos sin traducción. | Comparación de relevancia de los tres modos en S3. |
+| Búsqueda | Semántica local, BM25 e híbrida por RRF; filtros por fecha y tipo, resultados sin documentos duplicados y paginación. BM25 compara términos sin traducción. | Comparación de relevancia de los tres modos (SCRUM-22). |
 | Lectura y referencias | Fichas de publicaciones y patentes con procedencia, enlaces, clasificación preliminar y copia de referencia. Las citas del chat abren la ficha de la generación consultada. Los registros sin resumen se identifican como solo metadatos. | Evaluar qué afirmaciones respalda el contenido citado. |
-| Conversación | Gemini o modelo local (Ollama) mediante LlamaIndex, elegido en la interfaz; fuentes citadas, niveles de evidencia e historial persistente fijado a una generación. | Reformulación de seguimientos y evaluación de respuestas en Sprint 3. |
-| Corpus y recuperación | Snapshots, revisión CSV, publicación, rollback y respaldo del corpus. Restauración ensayada en Sprint 1. Retiro controlado implementado y verificado en la copia local para SCRUM-26. | Integrar el retiro en la versión distribuida y ensayar desde cero la restauración de la colección mixta con búsqueda y chat (SCRUM-27). |
-| Validación | Registros de pruebas funcionales, integración, recuperación, operación offline y recorridos de navegador. | Evaluación de relevancia y respaldo de respuestas, comparación de modos de búsqueda y arnés RAGAS en Sprint 3. |
+| Conversación | Gemini o modelo local (Ollama) mediante LlamaIndex, elegido en la interfaz; fuentes citadas, niveles de evidencia, seguimientos reformulados con el historial e historial persistente fijado a una generación. | Evaluación de respuestas (SCRUM-22). |
+| Corpus y recuperación | Snapshots, revisión CSV, publicación, rollback y respaldo del corpus. Restauración ensayada en Sprint 1. Retiro controlado de generaciones históricas (SCRUM-26). | Ensayar desde cero la restauración de la colección mixta con búsqueda y chat (SCRUM-27, 15–16 de diciembre). |
+| Validación | Registros de pruebas funcionales, integración, recuperación, operación offline y recorridos de navegador. | Evaluación de relevancia y respaldo de respuestas, comparación de modos de búsqueda y arnés RAGAS (SCRUM-22). |
 
 ### Restricciones que deben preservarse
 
@@ -76,21 +76,22 @@ Estado al 28 de noviembre de 2026. Las comprobaciones funcionales del chat está
 ### Decisiones abiertas
 
 - Ampliación de la selección de patentes y seguimiento de cuotas/cobertura de EPO OPS.
-- Evaluación de calidad y coste operativo de Gemini 3.5 Flash-Lite, ya configurado y comprobado funcionalmente para el chat.
+- Evaluación de calidad y coste operativo de los dos modelos del chat, Gemini 3.5 Flash-Lite y `qwen2.5:7b` local, ambos comprobados funcionalmente. Si el despliegue ofrece el modelo local, necesita GPU para responder a tiempo (SCRUM-23).
 - Nombre definitivo del producto y compromisos de marca. Desde la revisión visual del 9 de noviembre, la interfaz utiliza «Nexo», con un símbolo de libro abierto y puntos conectados; el repositorio conserva «Asistente de revisión de literatura».
 - Requisitos de despliegue posteriores a la demostración local y cualquier ampliación del dominio o del público.
 - Estándar formal de accesibilidad y validación específica con usuarios; no se declara una certificación.
 
 ## Evidence on Hand
 
-- [Propuesta académica vigente](../propuesta_asistente_id/main.tex): objetivos, usuarios, dominio, alcance del MVP, restricciones y planificación. Este archivo pertenece a la carpeta de propuesta que acompaña al repositorio.
+- Propuesta académica vigente, `propuesta_asistente_id/main.tex`: objetivos, usuarios, dominio, alcance del MVP, restricciones y planificación. Está en la carpeta de propuesta que acompaña al repositorio, fuera de Git.
 - [README.md](README.md): capacidades actuales, arranque, CLI y mantenimiento.
 - [docs/architecture/README.md](docs/architecture/README.md) y [docs/contracts/README.md](docs/contracts/README.md): decisiones arquitectónicas y contratos de datos.
 - [corpus/README.md](corpus/README.md), [corpus/revision_corpus.csv](corpus/revision_corpus.csv) y [corpus/revision_piloto.csv](corpus/revision_piloto.csv): selección revisada y referencias a registros reales de OpenAlex.
 - [docs/implementation-scrum-13.md](docs/implementation-scrum-13.md) y [docs/implementation-scrum-14.md](docs/implementation-scrum-14.md): implementación y comprobaciones registradas. La colección documentada contiene 100 documentos, 90 con resumen y 103 fragmentos; el piloto contiene 20 documentos, 18 con resumen. Son conteos de una generación concreta, no constantes del producto.
 - [Captura de escritorio](docs/evidence/scrum-13-desktop.png), [captura móvil](docs/evidence/scrum-13-mobile.png) y [recorrido de navegador](docs/evidence/scrum-14-browser.png): evidencia visual existente.
 - [Implementación de chat](docs/implementation-scrum-18.md), [comprobación real de Gemini](docs/evidence/scrum-18-chat.json) y capturas de [escritorio](docs/evidence/scrum-18-desktop.png) y [móvil](docs/evidence/scrum-18-mobile.png): funcionamiento y trazabilidad, sin puntuación de calidad.
-- [docs/design-scrum-13.md](docs/design-scrum-13.md): referencia del diseño ya implementado, mantenida separadamente de este contexto de producto.
+- [Seguimientos y errores del chat](docs/implementation-scrum-21.md), con comprobaciones de [Gemini](docs/evidence/scrum-21-chat-gemini.json) y del [modelo local](docs/evidence/scrum-21-chat-local.json): siete casos por modelo, incluido un seguimiento, sin puntuación de calidad.
+- [DESIGN.md](DESIGN.md) y [docs/design-reading-room.md](docs/design-reading-room.md): sistema visual vigente y rediseño «Sala de lectura», mantenidos separadamente de este contexto de producto. [docs/design-scrum-13.md](docs/design-scrum-13.md) conserva la dirección visual de SCRUM-13.
 
 Los snapshots, pesos y respaldos locales se conservan fuera de Git en `data/`; clonar el código no basta para recuperar esos artefactos. Los registros operativos y funcionales disponibles no acreditan por sí solos relevancia de resultados ni calidad de respuestas. No hay testimonios, clientes, certificaciones ni resultados comparativos de calidad confirmados para usar como prueba comercial.
 

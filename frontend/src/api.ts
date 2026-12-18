@@ -204,12 +204,19 @@ export type Citation = {
   publication_id: string | null;
   publication_date: string | null;
 };
+export type RetrievalQuery = {
+  text: string;
+  // question: the question as sent; model: rewritten from the history; rule: previous + current.
+  method: "question" | "model" | "rule";
+};
 export type ChatResponse = {
   conversation_id: string;
   turn_id: string;
   turn_index: number;
   index_generation: string;
   mode: Criteria["mode"];
+  // Absent in turns saved before follow-up rewriting.
+  retrieval_query?: RetrievalQuery | null;
   status: "answered" | "insufficient_evidence";
   evidence_level: "abstract" | "metadata_only" | "mixed" | "none";
   answer: string;

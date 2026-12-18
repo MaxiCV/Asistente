@@ -128,3 +128,17 @@ docker compose up -d qdrant
 $env:QDRANT_TEST_URL = 'http://127.0.0.1:6333'
 .\.venv\Scripts\python.exe -m pytest -q -m integration
 ```
+
+## Seguimiento al 9 de diciembre
+
+Los números de línea de los enlaces corresponden a `3c4f393`. Las menciones a los hallazgos del estado del proyecto remiten a su revisión del 28 de noviembre, reemplazada por el [estado actual](estado-del-proyecto.md).
+
+| Hallazgo | Situación |
+| --- | --- |
+| A1 | Corregido en el [PR #3](https://github.com/MaxiCV/Asistente/pull/3), pendiente de fusionar. Se confirmará en el ensayo de SCRUM-27. |
+| A5 | Desde el [PR #2](https://github.com/MaxiCV/Asistente/pull/2), el selector de modelo avisa que Google recibe la pregunta, los fragmentos y los turnos recientes. Las conversaciones siguen sin plazo de retención ni forma de borrarlas. |
+| A7 | El estado del proyecto está al día. La etiqueta y las versiones siguen sin alinearse. |
+| A8 | Corregido en el [PR #4](https://github.com/MaxiCV/Asistente/pull/4), pendiente de fusionar. Los errores internos responden 500 `internal_error` y quedan en el registro de la API; un prompt demasiado largo responde 422 `prompt_budget_exceeded`. |
+| A2–A4, A6 y A9–A12 | Abiertos. |
+
+Las pruebas de integración se ejecutaron el 9 de diciembre. Con `main` y los PR #3 y #4 fusionados localmente pasaron 263 pruebas, incluida la restauración en un Qdrant vacío. Falta ejecutar `pip-audit`.

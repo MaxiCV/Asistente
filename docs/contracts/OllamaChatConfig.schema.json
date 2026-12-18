@@ -76,6 +76,13 @@
       "title": "Operation Timeout Seconds",
       "type": "number"
     },
+    "rewrite_timeout_seconds": {
+      "default": 20,
+      "exclusiveMinimum": 0,
+      "maximum": 120,
+      "title": "Rewrite Timeout Seconds",
+      "type": "number"
+    },
     "keep_alive": {
       "default": "30m",
       "minLength": 1,

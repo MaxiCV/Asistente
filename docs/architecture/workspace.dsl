@@ -28,7 +28,7 @@ workspace "Plataforma de búsqueda y consulta para I+D" "Sprint 1 semántica; Sp
                 embeddings = component "Embeddings de consulta" "Pesos locales fijados; verifica compatibilidad con la generación." "Sentence Transformers, multilingual-e5-small" {
                     tags "ModeloLocal"
                 }
-                conversacion = component "Conversación" "Turnos serializados e idempotencia; generación fija e historial Qdrant. Reformulación en S3." "Python, LlamaIndex, qdrant-client" {
+                conversacion = component "Conversación" "Turnos serializados e idempotencia; generación fija e historial Qdrant. Reformula seguimientos con el modelo elegido o una regla." "Python, LlamaIndex, qdrant-client" {
                     tags "Sprint2"
                 }
                 generacion = component "Síntesis y referencias" "Gemini u Ollama reciben contexto; comprueba todos los marcadores e IDs citados. Calidad pendiente." "LlamaIndex, google-genai, ollama" {
@@ -68,7 +68,7 @@ workspace "Plataforma de búsqueda y consulta para I+D" "Sprint 1 semántica; Sp
         web -> backend "Búsqueda, detalle, chat e historial" "HTTP / JSON"
         backend -> datos "Lee corpus y conserva historial separado" "HTTP / JSON"
         backend -> archivos "Lee manifiestos, runs y pesos" "Sistema de archivos"
-        backend -> llm "Solicita síntesis con contexto e historial breve" "HTTPS"
+        backend -> llm "Reformula seguimientos y solicita síntesis con contexto e historial breve" "HTTPS"
         cli -> openalex "fetch: captura publicaciones" "HTTPS / JSON"
         cli -> hub "prepare-model: descarga una revisión fijada" "HTTPS"
         cli -> epo "Captura patentes mediante fetch-patents" "HTTPS / OPS"
@@ -157,12 +157,15 @@ workspace "Plataforma de búsqueda y consulta para I+D" "Sprint 1 semántica; Sp
             catalogo -> datos "Lee documents_g"
             autoLayout lr
         }
-        dynamic backend "D2-ConsultaRAG" "Implementado S2: BM25/RRF y LlamaIndex; citas verificadas estructuralmente. Calidad en S3." {
+        dynamic backend "D2-ConsultaRAG" "Implementado en S2 y SCRUM-21: reformulación de seguimientos, BM25/RRF y LlamaIndex; citas verificadas estructuralmente. Calidad en S3." {
             web -> api "Envía pregunta"
             api -> conversacion "Procesa turno"
             conversacion -> catalogo "Fija generación del turno"
             catalogo -> datos "Resuelve colecciones físicas"
             catalogo -> archivos "Lee configuración g"
+            conversacion -> datos "Lee los turnos recientes"
+            conversacion -> generacion "Con historial, pide reformular el seguimiento"
+            generacion -> llm "Reescribe la consulta; si falla, se aplica una regla"
             conversacion -> busqueda "Solicita contexto mediante adaptador"
             busqueda -> embeddings "Calcula vector denso"
             busqueda -> datos "Ejecuta denso + BM25 + RRF con filtros"

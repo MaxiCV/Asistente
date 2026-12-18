@@ -6,7 +6,8 @@ import sys
 import httpx
 import pytest
 from app.chat.errors import ChatError
-from app.chat.llm import GeminiAnswerer, OllamaAnswerer, provider_problem
+from app.chat.followup import make_query_prompt
+from app.chat.llm import GeminiAnswerer, OllamaAnswerer, provider_failure, provider_problem
 from app.chat.prompt import make_prompt
 from app.contracts import ChatConfig
 from app.core.config import Settings
@@ -127,6 +128,10 @@ def ollama_handler(outcome, requests):
         assert [m["role"] for m in body["messages"]] == ["system", "user"]
         if outcome == "timeout":
             raise httpx.ReadTimeout("synthetic private detail")
+        if outcome in ("server_error", "gone"):
+            # "gone": the model was removed after the availability check.
+            status = 500 if outcome == "server_error" else 404
+            return httpx.Response(status, json={"error": "synthetic private detail"})
         content = (
             "not json"
             if outcome == "invalid"
@@ -173,6 +178,175 @@ def test_ollama_adapter_with_mock_transport(outcome):
                 assert len(requests) == 2  # One model check and one generation, no retries.
         finally:
             await provider.aclose()
+
+    asyncio.run(scenario())
+
+
+def gemini_with(handler, config):
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return GeminiAnswerer(
+        Settings(_env_file=None, GEMINI_API_KEY="synthetic-key"),
+        config,
+        http_options={
+            "httpx_async_client": client,
+            "timeout": 30000,
+            "retry_options": types.HttpRetryOptions(attempts=1),
+        },
+    )
+
+
+def gemini_text(text):
+    return httpx.Response(
+        200,
+        json={
+            "candidates": [
+                {"content": {"role": "model", "parts": [{"text": text}]}, "finishReason": "STOP"}
+            ]
+        },
+    )
+
+
+def gemini_error(code, status, reason=None):
+    error = {"code": code, "status": status, "message": "synthetic private detail"}
+    if reason:
+        error["details"] = [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": reason}]
+    return httpx.Response(code, json={"error": error})
+
+
+GEMINI_REPLIES = {
+    "quota": (429, "RESOURCE_EXHAUSTED"),
+    "forbidden": (403, "PERMISSION_DENIED"),
+    "bad_key": (400, "INVALID_ARGUMENT", "API_KEY_INVALID"),
+    "missing_model": (404, "NOT_FOUND"),
+    "overloaded": (503, "UNAVAILABLE"),
+}
+
+
+@pytest.mark.parametrize(
+    "outcome,status,code,text",
+    [
+        ("quota", 429, "llm_quota_exceeded", "Espera unos minutos o elige el modelo local"),
+        ("forbidden", 503, "llm_unavailable", "rechazó la clave configurada"),
+        ("bad_key", 503, "llm_unavailable", "rechazó la clave configurada"),
+        ("missing_model", 503, "llm_unavailable", "no ofrece el modelo gemini-3.5-flash-lite"),
+        ("overloaded", 502, "llm_failed", "no pudo completar la respuesta"),
+        ("timeout", 502, "llm_failed", "no respondió dentro del plazo de 30 s"),
+        ("offline", 503, "llm_unavailable", "No se pudo conectar con Gemini"),
+        ("invalid", 502, "llm_failed", "respuesta con formato inválido"),
+    ],
+)
+def test_gemini_failures_become_clear_api_errors(outcome, status, code, text, caplog):
+    async def handle(request):
+        if outcome == "timeout":
+            raise httpx.ReadTimeout("synthetic private detail")
+        if outcome == "offline":
+            raise httpx.ConnectError("synthetic private detail")
+        if outcome == "invalid":
+            return gemini_text("not json")
+        return gemini_error(*GEMINI_REPLIES[outcome])
+
+    async def scenario():
+        config = ChatConfig().gemini
+        provider = gemini_with(handle, config)
+        try:
+            with pytest.raises(Exception) as raised:
+                await provider.answer(*prompt_for(config))
+        finally:
+            await provider.aclose()
+        return provider_failure(raised.value, config)
+
+    failure = asyncio.run(scenario())
+    assert (failure.status, failure.code) == (status, code)
+    assert text in failure.message
+    assert "synthetic" not in failure.message + caplog.text
+
+
+@pytest.mark.parametrize(
+    "outcome,status,code,text",
+    [
+        ("server_error", 502, "llm_failed", "no pudo completar la respuesta. Reintenta"),
+        ("gone", 503, "llm_unavailable", "Falta descargar qwen2.5:7b en Ollama"),
+        ("timeout", 502, "llm_failed", "no respondió dentro del plazo de 120 s"),
+        ("invalid", 502, "llm_failed", "respuesta con formato inválido"),
+        ("down", 503, "llm_unavailable", "Ollama no responde en el servidor"),
+    ],
+)
+def test_ollama_failures_become_clear_api_errors(outcome, status, code, text, caplog):
+    async def scenario():
+        config = ChatConfig().local.model_copy(update={"digest": "a" * 64})
+        settings = Settings(_env_file=None, ollama_base_url="http://ollama.test:11434")
+        provider = OllamaAnswerer(
+            settings, config, transport=httpx.MockTransport(ollama_handler(outcome, []))
+        )
+        try:
+            with pytest.raises(Exception) as raised:
+                await provider.answer(*prompt_for(config))
+        finally:
+            await provider.aclose()
+        return provider_failure(raised.value, config)
+
+    failure = asyncio.run(scenario())
+    assert (failure.status, failure.code) == (status, code)
+    assert text in failure.message
+    if code == "llm_failed":
+        assert "elige Gemini" in failure.message or "Reintenta el mismo envío" in failure.message
+    assert "synthetic" not in failure.message + caplog.text
+
+
+def test_adapters_write_standalone_queries_with_structured_output():
+    standalone = "sensores para detectar caídas probados en el hogar"
+    prompt, data = make_query_prompt(
+        "¿Y cuáles se probaron en casa?", [], max_history_turns=4, max_prompt_chars=40000
+    )
+
+    async def scenario():
+        bodies = []
+
+        async def gemini(request):
+            bodies.append(json.loads(request.content))
+            return gemini_text(json.dumps({"query": standalone}))
+
+        provider = gemini_with(gemini, ChatConfig().gemini)
+        try:
+            assert await provider.query(prompt, data) == standalone
+        finally:
+            await provider.aclose()
+        generation = bodies[0]["generationConfig"]
+        assert generation["responseMimeType"] == "application/json"
+        schema = generation.get("responseSchema") or generation.get("responseJsonSchema")
+        assert "query" in json.dumps(schema) and "cited_sources" not in json.dumps(schema)
+
+        requests = []
+
+        async def local(request):
+            requests.append(request)
+            if request.url.path == "/api/tags":
+                return await ollama_handler("ok", [])(request)
+            body = json.loads(request.content)
+            assert list(body["format"]["properties"]) == ["query"]
+            # Rewriting rules travel as the system message; question and history as data.
+            assert [m["role"] for m in body["messages"]] == ["system", "user"]
+            assert body["messages"][0]["content"].startswith("Preparas búsquedas")
+            assert json.loads(body["messages"][1]["content"])["question"].startswith("¿Y")
+            return httpx.Response(
+                200,
+                json={
+                    "model": "qwen2.5:7b",
+                    "created_at": "2026-12-09T00:00:00Z",
+                    "message": {"role": "assistant", "content": json.dumps({"query": standalone})},
+                    "done": True,
+                },
+            )
+
+        config = ChatConfig().local.model_copy(update={"digest": "a" * 64})
+        settings = Settings(_env_file=None, ollama_base_url="http://ollama.test:11434")
+        local_provider = OllamaAnswerer(settings, config, transport=httpx.MockTransport(local))
+        try:
+            assert await local_provider.query(prompt, data) == standalone
+        finally:
+            await local_provider.aclose()
+        # The pinned model and digest are checked before rewriting, as before answering.
+        assert [r.url.path for r in requests] == ["/api/tags", "/api/chat"]
 
     asyncio.run(scenario())
 
