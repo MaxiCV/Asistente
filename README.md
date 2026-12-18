@@ -168,6 +168,23 @@ npm --prefix frontend run test:e2e
 
 Las pruebas de integración crean y eliminan solo colecciones y alias de prueba identificados por UUID. No modifican los alias `documents` y `passages`. Los datos sintéticos se usan únicamente en tests; los CSV de `corpus/` referencian registros reales de OpenAlex.
 
+## Despliegue en la VM
+
+Cada push a `main` que supera la verificación se despliega en la VM de Google Cloud. El workflow entra por SSH, lleva `~/Asistente` al commit con `git reset --hard` y reconstruye `api` y `web` con Compose. El reset conserva los archivos sin seguimiento, como `.env` y `data/`, y descarta los cambios locales en archivos versionados.
+
+La IP de la VM cambia, así que tanto la web como el SSH pasan por un túnel de Cloudflare. `cloudflared` corre en la VM como servicio del sistema, configurado desde el panel de Cloudflare y fuera de este repositorio. El dominio está registrado en name.com y usa los nameservers de Cloudflare.
+
+| Ruta del túnel | Servicio |
+| --- | --- |
+| `oriongroup.dev` | `http://127.0.0.1:5173` |
+| `ssh.oriongroup.dev` | `ssh://localhost:22` |
+
+Secretos de GitHub Actions:
+
+- `GCP_VM_HOST`: la ruta SSH del túnel, `ssh.oriongroup.dev`.
+- `GCP_VM_USER`: el usuario de la VM.
+- `GCP_VM_SSH_KEY`: la clave privada cuya clave pública figura en `~/.ssh/authorized_keys` de ese usuario.
+
 ## Persistencia y credenciales
 
 `docker compose stop` detiene servicios conservando volúmenes. `docker compose start` los reinicia. `docker compose down` conserva volúmenes; **añadir `-v` los elimina** y no forma parte del procedimiento normal.
