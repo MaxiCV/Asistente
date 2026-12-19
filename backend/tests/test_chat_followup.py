@@ -23,7 +23,7 @@ from app.contracts import ChatConfig, ChatRequest, RetrievalParams
 from app.core.config import Settings
 from qdrant_client import AsyncQdrantClient
 from test_chat_api import Answers
-from test_chat_service import passages
+from test_chat_service import passages, ranking
 
 FIRST = "¿Qué sensores se utilizan para detectar caídas en el hogar?"
 FOLLOWUP = "¿Y cuáles se probaron en casa?"
@@ -102,7 +102,7 @@ class Retrieve:
     def __call__(self, params, top_k):
         self.params.append(params)
         found = [] if params.document_type == "patent" else passages()
-        return SimpleNamespace(generation_id="fixture"), found
+        return ranking(found)
 
 
 def run(scenario, **config):

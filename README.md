@@ -14,7 +14,7 @@ El [estado del proyecto](docs/estado-del-proyecto.md), revisado el 9 de diciembr
 - Opcional: [Ollama](https://ollama.com) 0.32.9 con `qwen2.5:7b` (4,7 GB) para el modelo local del chat.
 - Espacio para imágenes, entorno virtual y pesos de E5-small.
 
-Versiones directas fijadas en `pyproject.toml` y `frontend/package.json`; versiones transitivas y hashes en `uv.lock` y `frontend/package-lock.json`. Qdrant 1.20.0. PyTorch se instala desde su índice CPU. LlamaIndex adapta el recuperador existente; Gemini o un modelo local en Ollama generan las respuestas. Buscar y consultar historial no requieren un proveedor generativo. RAGAS queda para Sprint 3.
+Versiones directas fijadas en `pyproject.toml` y `frontend/package.json`; versiones transitivas y hashes en `uv.lock` y `frontend/package-lock.json`. Qdrant 1.20.0. PyTorch se instala desde su índice CPU. La búsqueda, el chat y la evaluación comparten una sola operación de ranking; Gemini o un modelo local en Ollama generan las respuestas mediante LlamaIndex. Buscar y consultar historial no requieren un proveedor generativo. RAGAS queda para Sprint 3.
 
 ## Primer arranque en PowerShell
 

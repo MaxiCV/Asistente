@@ -506,6 +506,21 @@ def test_corrupt_documents_are_503_and_maintenance_log_is_separate(indexed):
     assert response.json()["detail"]["code"] == "corpus_unavailable"
 
 
+def test_corrupt_winning_passage_is_503_in_search(indexed):
+    collection = f"passages_{indexed.generation}"
+    point = next(
+        p
+        for p in all_points(indexed.client, collection)
+        if p.payload["passage"]["document_id"] == str(UUID(int=2))
+    )
+    changed = point.payload["passage"] | {"text": "Tampered"}
+    indexed.client.set_payload(collection, {"passage": changed}, points=[point.id], wait=True)
+    # La búsqueda también verifica el fragmento ganador de cada documento de su página.
+    response = indexed.api.get("/api/v1/documents", params={"q": "fall"})
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "corpus_unavailable"
+
+
 def test_failed_publication_before_commit_preserves_aliases(indexed, monkeypatch):
     new = indexed.build()
 
