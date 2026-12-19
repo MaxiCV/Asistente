@@ -214,7 +214,8 @@ class ChatService:
         params.index_generation = generation
         # Only this read-only corpus work runs in a thread. After cancellation it cannot
         # call the provider or persist a turn; the surrounding reader closes its client.
-        pinned, passages = await asyncio.to_thread(self.retrieve, params, self.config.top_k)
+        ranking = await asyncio.to_thread(self.retrieve, params, self.config.top_k)
+        passages = ranking.results
         answer, citations, level, reason = no_results(params), [], "none", None
         model = used = None
         if passages:
@@ -228,7 +229,7 @@ class ChatService:
             conversation_id=conversation,
             turn_id=request.request_id,
             turn_index=history[-1].response.turn_index + 1 if history else 1,
-            index_generation=pinned.generation_id,
+            index_generation=ranking.generation_id,
             mode=params.mode,
             retrieval_query=query,
             status="answered" if citations else "insufficient_evidence",

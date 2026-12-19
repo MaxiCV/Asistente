@@ -13,7 +13,7 @@ from app.embeddings.bm25 import bm25_document, check_bm25_server
 from app.indexing.build import all_points, build_generation, validate_collections
 from app.indexing.publish import publish_generation
 from app.main import create_app
-from app.search.service import SearchModeUnavailable, search_documents
+from app.search.service import search_documents
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient, models
 from test_search_flow import Encoder, ScopedClient, documents, indexed  # noqa: F401
@@ -24,13 +24,6 @@ def test_api_rejects_unsupported_mode(indexed, mode):  # noqa: F811
     response = indexed.api.get("/api/v1/documents", params={"q": "fall", "mode": mode})
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "search_mode_unavailable"
-
-
-def test_old_generation_rejects_unsupported_modes():
-    pinned = SimpleNamespace(manifest=SimpleNamespace(bm25=None))
-    for mode in ("lexical", "hybrid"):
-        with pytest.raises(SearchModeUnavailable):
-            search_documents(None, pinned, None, SearchParams(q="fall", mode=mode))
 
 
 def test_version_and_tokenizer_contract():

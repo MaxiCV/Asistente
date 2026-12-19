@@ -1,5 +1,6 @@
 workspace "Plataforma de búsqueda y consulta para I+D" "Sprint 1 semántica; Sprint 2 BM25/híbrida y RAG; Sprint 3 evaluación. Qdrant sin etapa relacional." {
     // Decisiones del 4 de noviembre; documentación revisada el 15 de noviembre de 2026.
+    // 18 de diciembre de 2026: una sola operación de ranking; el evaluador la usa en proceso.
     // Cinco contenedores C4 en S1; el evaluador futuro eleva el total a seis.
     !impliedRelationships false
     model {
@@ -21,10 +22,10 @@ workspace "Plataforma de búsqueda y consulta para I+D" "Sprint 1 semántica; Sp
             web = container "Aplicación web" "Busca, filtra, muestra fichas y conversa con citas. Conserva generación e ID de envío." "React, TypeScript, Vite, Material UI, TanStack Query" {
                 tags "Frontend"
             }
-            backend = container "Backend / API" "Un proceso web; módulos compartidos con CLI. LlamaIndex adapta el recuperador existente." "Python, FastAPI, Pydantic, qdrant-client" {
+            backend = container "Backend / API" "Un proceso web; módulos compartidos con la CLI y el evaluador. LlamaIndex queda en la generación de respuestas." "Python, FastAPI, Pydantic, qdrant-client" {
                 api = component "API" "Valida entradas; expone búsqueda, detalle, corpus, chat e historial." "FastAPI, Pydantic"
                 catalogo = component "Catálogo y generaciones" "Resuelve alias una vez; fija pareja física y manifiesto; lee detalle y estado del mantenimiento." "Python, qdrant-client"
-                busqueda = component "Recuperación" "Semántica, BM25/RRF, filtros y grupos. Una generación por petición." "Python, qdrant-client"
+                busqueda = component "Ranking" "Una sola operación para búsqueda, chat y evaluación: semántica, BM25/RRF y filtros; un fragmento ganador verificado por documento. Una generación por petición." "Python, qdrant-client"
                 embeddings = component "Embeddings de consulta" "Pesos locales fijados; verifica compatibilidad con la generación." "Sentence Transformers, multilingual-e5-small" {
                     tags "ModeloLocal"
                 }
@@ -50,7 +51,7 @@ workspace "Plataforma de búsqueda y consulta para I+D" "Sprint 1 semántica; Sp
             archivos = container "Archivos persistentes" "Snapshots, CSV, manifiestos, recibos de publicación, runs y pesos fijados. Sin puntero activo independiente de alias." "Volúmenes locales, JSONL, JSON, CSV" {
                 tags "Archivo"
             }
-            evaluacion = container "Evaluación offline" "Sprint 3: consultas y relevancia anotada, RAGAS, comparación semántica/BM25/híbrida y revisión de respuestas." "Python, RAGAS" {
+            evaluacion = container "Evaluación offline" "Sprint 3: proceso del mismo proyecto Python que usa en proceso el ranking y la generación de respuestas, sin HTTP ni chat_turns. Consultas y relevancia anotada, RAGAS, comparación semántica/BM25/híbrida y revisión de respuestas." "Python, RAGAS" {
                 tags "Sprint3"
             }
         }
@@ -74,9 +75,9 @@ workspace "Plataforma de búsqueda y consulta para I+D" "Sprint 1 semántica; Sp
         cli -> epo "Captura patentes mediante fetch-patents" "HTTPS / OPS"
         cli -> datos "build/publish: escribe candidata y cambia alias" "HTTP / JSON"
         cli -> archivos "Captura, revisiones, manifiestos y pesos" "Sistema de archivos"
-        evaluacion -> backend "Desde S3 consulta modos de recuperación y chat" "HTTP / JSON"
-        evaluacion -> archivos "Desde S3 lee corpus congelado y guarda anotaciones e informes" "Sistema de archivos"
-        evaluacion -> llm "Desde S3 evalúa respuestas cuando la métrica requiere juez" "HTTPS"
+        evaluacion -> datos "Desde S3 ordena el corpus congelado con la operación de ranking, en proceso" "HTTP / JSON"
+        evaluacion -> archivos "Desde S3 lee manifiesto, configuración y pesos congelados; guarda anotaciones e informes" "Sistema de archivos"
+        evaluacion -> llm "Desde S3 genera respuestas en proceso y las evalúa cuando la métrica requiere juez" "HTTPS"
 
         web -> api "Envía consulta, filtros y generación" "HTTP / JSON"
         api -> catalogo "Fija generación y obtiene detalle/cobertura" "Llamada Python"
@@ -89,7 +90,7 @@ workspace "Plataforma de búsqueda y consulta para I+D" "Sprint 1 semántica; Sp
         busqueda -> catalogo "Hidrata documentos de la misma generación" "Llamada Python"
         embeddings -> archivos "Carga pesos locales fijados; offline" "Archivos"
         conversacion -> catalogo "Fija generación para todo el turno" "Llamada Python"
-        conversacion -> busqueda "Recupera evidencia mediante adaptador" "Llamada Python"
+        conversacion -> busqueda "Toma los primeros k documentos del Ranking como contexto" "Llamada Python"
         conversacion -> generacion "Entrega fragmentos e IDs permitidos" "Llamada Python"
         conversacion -> datos "Serializa turnos; lee y confirma guardado en chat_turns" "HTTP / JSON"
         generacion -> llm "Solicita síntesis con evidencia" "HTTPS"
@@ -166,7 +167,7 @@ workspace "Plataforma de búsqueda y consulta para I+D" "Sprint 1 semántica; Sp
             conversacion -> datos "Lee los turnos recientes"
             conversacion -> generacion "Con historial, pide reformular el seguimiento"
             generacion -> llm "Reescribe la consulta; si falla, se aplica una regla"
-            conversacion -> busqueda "Solicita contexto mediante adaptador"
+            conversacion -> busqueda "Pide los primeros k documentos del Ranking"
             busqueda -> embeddings "Calcula vector denso"
             busqueda -> datos "Ejecuta denso + BM25 + RRF con filtros"
             busqueda -> catalogo "Hidrata documentos g"
@@ -177,11 +178,10 @@ workspace "Plataforma de búsqueda y consulta para I+D" "Sprint 1 semántica; Sp
         }
         dynamic plataforma "D3-Evaluacion" "Sprint 3: todo el arnés, consultas, métricas e informes se prepara y ejecuta aquí." {
             responsable -> evaluacion "Prepara anotaciones y ejecuta evaluación"
-            evaluacion -> archivos "Lee corpus y configuración congelados"
-            evaluacion -> backend "Ejecuta las mismas consultas en tres modos"
-            backend -> datos "Recupera IDs del corpus congelado"
-            evaluacion -> llm "Evalúa respuestas cuando corresponda"
-            evaluacion -> archivos "Guarda métricas por IDs, Hit@5 e informe"
+            evaluacion -> archivos "Lee manifiesto, configuración y pesos congelados"
+            evaluacion -> datos "Ordena las mismas consultas en tres modos con el mismo k"
+            evaluacion -> llm "Responde con los fragmentos del Ranking y evalúa cuando corresponda"
+            evaluacion -> archivos "Guarda métricas por IDs, Hit@5, latencias e informe"
             autoLayout lr
         }
         styles {

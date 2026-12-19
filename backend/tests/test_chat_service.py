@@ -12,7 +12,7 @@ from app.chat.service import ChatService, validated_answer
 from app.contracts import ChatConfig, ChatRequest, LlmAnswer, OllamaChatConfig
 from app.core.config import Settings, chat_config
 from app.indexing.chunking import make_passages
-from app.search.service import RetrievedPassage
+from app.search.ranking import RankedDocument, Ranking
 from qdrant_client import AsyncQdrantClient
 from test_chat_api import Answers
 from test_search_flow import Encoder, documents
@@ -22,9 +22,23 @@ def passages():
     from app.contracts import ChunkingConfig
 
     return [
-        RetrievedPassage(make_passages(d, Encoder(), ChunkingConfig(), "a" * 64)[0], d, 0.5)
+        RankedDocument(
+            document=d,
+            passage=make_passages(d, Encoder(), ChunkingConfig(), "a" * 64)[0],
+            score=0.5,
+        )
         for d in documents()
     ]
+
+
+def ranking(found):
+    """Lo que devuelve la recuperación del chat: la ventana del Ranking de una Generación."""
+    return Ranking(
+        generation_id="fixture",
+        filtered_count=len(found),
+        matched_count=len(found),
+        results=found,
+    )
 
 
 @pytest.mark.parametrize(
@@ -122,7 +136,7 @@ def test_serialization_retries_and_ambiguous_writes():
             settings,
             ChatConfig(default_mode="semantic"),
             store,
-            lambda *_: (SimpleNamespace(generation_id="fixture"), passages()),
+            lambda *_: ranking(passages()),
             answers,
         )
         request = ChatRequest(request_id=uuid4(), question="Pregunta")
@@ -180,7 +194,7 @@ def test_operation_deadline_cancels_without_persistence():
             settings,
             config,
             store,
-            lambda *_: (SimpleNamespace(generation_id="fixture"), passages()),
+            lambda *_: ranking(passages()),
             answers,
         )
 

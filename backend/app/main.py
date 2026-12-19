@@ -40,13 +40,8 @@ from app.core.config import Settings, chat_config, embedding_config
 from app.core.maintenance import api_presence
 from app.core.qdrant import qdrant_connection
 from app.embeddings.local import LocalEncoder
-from app.search.service import (
-    QueryNotEncodable,
-    SearchModeUnavailable,
-    get_document,
-    latest_run,
-    search_documents,
-)
+from app.search.ranking import ModelUnavailable, QueryNotEncodable, SearchModeUnavailable, rank
+from app.search.service import get_document, latest_run, search_documents
 
 logger = logging.getLogger(__name__)
 # Qdrant unreachable, slow or answering with an error status; anything else is a defect.
@@ -129,9 +124,7 @@ def create_app(
         )
 
     @contextmanager
-    def reader(generation=None, *, needs_model=True):
-        if needs_model and api.state.encoder is None:
-            raise error(503, "model_unavailable", "El modelo de búsqueda no está disponible.")
+    def reader(generation=None):
         try:
             with qdrant_connection(settings.qdrant_url, timeout=15) as client:
                 pinned = pin_generation(client, settings.data_dir, config, generation)
@@ -150,6 +143,10 @@ def create_app(
                 "corpus_unavailable",
                 "La colección no está disponible o no es compatible con el modelo. "
                 "Reintenta después del mantenimiento.",
+            ) from None
+        except ModelUnavailable:
+            raise error(
+                503, "model_unavailable", "El modelo de búsqueda no está disponible."
             ) from None
         except DEPENDENCY_ERRORS as exc:
             logger.warning("Lectura del corpus fallida: %s", type(exc).__name__)
@@ -208,10 +205,7 @@ def create_app(
         "/api/v1/documents", response_model=SearchResponse, responses=unavailable, tags=["Corpus"]
     )
     def search(params: Annotated[SearchParams, Query()]):
-        with reader(params.index_generation, needs_model=params.mode != "lexical") as (
-            client,
-            pinned,
-        ):
+        with reader(params.index_generation) as (client, pinned):
             try:
                 return search_documents(client, pinned, api.state.encoder, params)
             except SearchModeUnavailable:
@@ -235,7 +229,7 @@ def create_app(
         tags=["Corpus"],
     )
     def detail(document_id: UUID, index_generation: GenerationId | None = None):
-        with reader(index_generation, needs_model=False) as (client, pinned):
+        with reader(index_generation) as (client, pinned):
             document = get_document(client, pinned, document_id)
             if document is None:
                 raise error(
@@ -249,7 +243,7 @@ def create_app(
         "/api/v1/corpus", response_model=CorpusResponse, responses=unavailable, tags=["Corpus"]
     )
     def corpus():
-        with reader(needs_model=False) as (_, pinned):
+        with reader() as (_, pinned):
             try:
                 record = read_generation(settings.data_dir, config, pinned.generation_id)
             except (OSError, ValueError) as exc:
@@ -271,16 +265,9 @@ def create_app(
             )
 
     def retrieve_chat(params, top_k):
-        from app.chat.retriever import CorpusRetriever
-
-        with reader(params.index_generation, needs_model=params.mode != "lexical") as (
-            client,
-            pinned,
-        ):
+        with reader(params.index_generation) as (client, pinned):
             try:
-                retriever = CorpusRetriever(client, pinned, api.state.encoder, params, top_k)
-                retriever.retrieve(params.q)
-                return pinned, retriever.passages
+                return rank(client, pinned, api.state.encoder, params, limit=top_k)
             except SearchModeUnavailable:
                 raise error(
                     409,
